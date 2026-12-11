@@ -4,6 +4,8 @@
 
 Fast image viewer for texture artists on Windows. Early prototype.
 
+![Hyper Texture Viewer with a brick texture open and the Histogram panel shown](docs/screenshot.png)
+
 ## Download
 
 **[Download HyperTextureViewer-win64.zip](https://github.com/ghost345/hyper-texture-viewer/releases/latest/download/HyperTextureViewer-win64.zip)** (Windows 10/11, 64-bit). Unzip it anywhere and run `hyper-texture-viewer.exe`; there is no installer. Earlier versions are on the [Releases](https://github.com/ghost345/hyper-texture-viewer/releases) page.
