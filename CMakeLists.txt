@@ -81,6 +81,11 @@ if(HTV_WITH_KTX)
     set(KTX_FEATURE_VK_UPLOAD OFF CACHE BOOL "" FORCE)
     set(KTX_FEATURE_LOADTEST_APPS "" CACHE STRING "" FORCE)
     set(KTX_FEATURE_ETC_UNPACK OFF CACHE BOOL "" FORCE)
+    if(NOT MSVC)
+        # Basis Universal's SSE4.1 encoder kernels refuse to build when the compiler already targets AVX,
+        # which is GCC's default on newer distributions (Ubuntu 26.04). Only the tests encode, so plain C++ is fine.
+        set(BASISU_SUPPORT_SSE OFF CACHE BOOL "" FORCE)
+    endif()
     FetchContent_Declare(ktx
         GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
         GIT_TAG v4.4.2
