@@ -81,6 +81,11 @@ if(HTV_WITH_KTX)
     set(KTX_FEATURE_VK_UPLOAD OFF CACHE BOOL "" FORCE)
     set(KTX_FEATURE_LOADTEST_APPS "" CACHE STRING "" FORCE)
     set(KTX_FEATURE_ETC_UNPACK OFF CACHE BOOL "" FORCE)
+    if(NOT MSVC)
+        # Basis Universal's SSE4.1 encoder kernels refuse to build when the compiler already targets AVX,
+        # which is GCC's default on newer distributions (Ubuntu 26.04). Only the tests encode, so plain C++ is fine.
+        set(BASISU_SUPPORT_SSE OFF CACHE BOOL "" FORCE)
+    endif()
     FetchContent_Declare(ktx
         GIT_REPOSITORY https://github.com/KhronosGroup/KTX-Software.git
         GIT_TAG v4.4.2
@@ -108,6 +113,18 @@ if(HTV_WITH_AVIF)
         GIT_TAG 1.5.3
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(dav1d)  # no CMakeLists.txt: this only fetches the source
+    if(MSVC)
+        # dav1d 1.5.3's MSVC stdatomic.h writes `defined(__clang__) && __has_include_next(...)` on one line.
+        # Newer MSVC preprocessors reject that even when __clang__ is undefined (C7780), so split the test.
+        set(dav1d_atomic "${dav1d_SOURCE_DIR}/include/compat/msvc/stdatomic.h")
+        file(READ "${dav1d_atomic}" dav1d_atomic_text)
+        string(REPLACE "#if defined(__clang__) && __has_include_next(<stdatomic.h>)"
+            "#if defined(__clang__)\n#if __has_include_next(<stdatomic.h>)\n#define HTV_DAV1D_CLANG_STDATOMIC 1\n#endif\n#endif\n#if defined(HTV_DAV1D_CLANG_STDATOMIC)"
+            dav1d_atomic_patched "${dav1d_atomic_text}")
+        if(NOT dav1d_atomic_patched STREQUAL dav1d_atomic_text)
+            file(WRITE "${dav1d_atomic}" "${dav1d_atomic_patched}")
+        endif()
+    endif()
 
     set(dav1d_install "${CMAKE_BINARY_DIR}/dav1d-install")
     set(dav1d_meson_args --buildtype=release --default-library=static --prefix=${dav1d_install} --libdir=lib
