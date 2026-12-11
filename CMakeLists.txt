@@ -108,6 +108,18 @@ if(HTV_WITH_AVIF)
         GIT_TAG 1.5.3
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(dav1d)  # no CMakeLists.txt: this only fetches the source
+    if(MSVC)
+        # dav1d 1.5.3's MSVC stdatomic.h writes `defined(__clang__) && __has_include_next(...)` on one line.
+        # Newer MSVC preprocessors reject that even when __clang__ is undefined (C7780), so split the test.
+        set(dav1d_atomic "${dav1d_SOURCE_DIR}/include/compat/msvc/stdatomic.h")
+        file(READ "${dav1d_atomic}" dav1d_atomic_text)
+        string(REPLACE "#if defined(__clang__) && __has_include_next(<stdatomic.h>)"
+            "#if defined(__clang__)\n#if __has_include_next(<stdatomic.h>)\n#define HTV_DAV1D_CLANG_STDATOMIC 1\n#endif\n#endif\n#if defined(HTV_DAV1D_CLANG_STDATOMIC)"
+            dav1d_atomic_patched "${dav1d_atomic_text}")
+        if(NOT dav1d_atomic_patched STREQUAL dav1d_atomic_text)
+            file(WRITE "${dav1d_atomic}" "${dav1d_atomic_patched}")
+        endif()
+    endif()
 
     set(dav1d_install "${CMAKE_BINARY_DIR}/dav1d-install")
     set(dav1d_meson_args --buildtype=release --default-library=static --prefix=${dav1d_install} --libdir=lib
