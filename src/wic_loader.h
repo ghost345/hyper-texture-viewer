@@ -13,6 +13,11 @@ namespace htv {
 // Extensions worth handing to WIC, lowercase without the dot.
 const std::vector<std::string>& wicExtensions();
 
+// Metafiles (EMF, WMF, EMZ, WMZ go to loadMetafile) and the rest to WIC.
 LoadResult loadWithWic(const std::filesystem::path& path);
+
+// metafile.cpp: EMF and WMF drawn by GDI+ at any size, like SVG.
+const std::vector<std::string>& metafileExtensions();
+LoadResult loadMetafile(const std::filesystem::path& path);
 
 }  // namespace htv

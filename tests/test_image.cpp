@@ -1,6 +1,7 @@
 // Loader tests. Builds small images in memory, decodes them and checks the result.
 // `htv_tests --write-samples <dir>` also saves the same images as files for the startup benchmark.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1014,9 +1015,77 @@ void testApng() {
     CHECK(r.ok && r.image.frames.empty());
 }
 
+// gzip around stored (uncompressed) deflate blocks: enough for the SVGZ test, without an encoder.
+Bytes gzipStored(const std::string& text) {
+    Bytes out = {0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff};
+    size_t pos = 0;
+    do {
+        const size_t n = std::min<size_t>(65535, text.size() - pos);
+        const bool last = pos + n == text.size();
+        out.push_back(last ? 1 : 0);
+        out.push_back(uint8_t(n));
+        out.push_back(uint8_t(n >> 8));
+        out.push_back(uint8_t(~n));
+        out.push_back(uint8_t(~n >> 8));
+        out.insert(out.end(), text.begin() + long(pos), text.begin() + long(pos + n));
+        pos += n;
+    } while (pos < text.size());
+    for (int i = 0; i < 4; ++i) out.push_back(0);  // CRC-32, which the loader leaves unchecked
+    for (int i = 0; i < 4; ++i) out.push_back(uint8_t(text.size() >> (8 * i)));
+    return out;
+}
+
+void testSvg() {
+#ifdef HTV_HAVE_SVG
+    // A 20 x 10 picture: red left half, half-transparent blue right half.
+    const std::string svg =
+        "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10' viewBox='0 0 2 1'>"
+        "<rect width='1' height='1' fill='#ff0000'/><rect x='1' width='1' height='1' fill='#0000ff' fill-opacity='0.5'/></svg>";
+    LoadResult r = loadImage(reinterpret_cast<const uint8_t*>(svg.data()), svg.size(), "svg");
+    CHECK(r.ok);
+    if (!r.ok) return;
+    // Small: shown at the first size at least 512 px across (32x, 640 x 320), the picture's own size listed too.
+    CHECK(r.image.layerKind == LayerKind::RenderSizes && r.image.vector);
+    CHECK(r.image.width == 640 && r.image.height == 320 && r.image.format == GpuFormat::RGBA8Srgb);
+    CHECK(r.image.description == "SVG, vector, 20 \xC3\x97 10");
+    int own = -1;
+    for (int i = 0; i < int(r.image.layers.size()); ++i)
+        if (r.image.layers[size_t(i)].renderScale == 1.0f) own = i;
+    CHECK(own >= 0 && r.image.layers[size_t(r.image.shownLayer)].renderScale == 32.0f);
+    float px[4];
+    CHECK(readPixel(r.image, 100, 100, px) && px[0] == 1.0f && px[1] == 0.0f && px[2] == 0.0f && px[3] == 1.0f);
+    CHECK(readPixel(r.image, 500, 100, px) && px[0] == 0.0f && px[2] == 1.0f && std::fabs(px[3] - 0.5f) < 0.01f);
+    // Another size is drawn when shown; the one before lets go of its pixels.
+    const int before = r.image.shownLayer;
+    CHECK(showLayer(r.image, own));
+    CHECK(r.image.width == 20 && r.image.height == 10 && r.image.mips.size() == 1);
+    CHECK(r.image.layers[size_t(before)].mips.empty());
+    CHECK(readPixel(r.image, 2, 5, px) && px[0] == 1.0f && px[3] == 1.0f);
+    CHECK(readPixel(r.image, 17, 5, px) && px[2] == 1.0f && std::fabs(px[3] - 0.5f) < 0.01f);
+    CHECK(showLayer(r.image, before) && r.image.width == 640);
+
+    // SVGZ: the same, gzip-compressed.
+    const Bytes svgz = gzipStored(svg);
+    r = loadImage(svgz.data(), svgz.size(), "svgz");
+    CHECK(r.ok && r.image.width == 640 && r.image.description.rfind("SVGZ", 0) == 0);
+
+    // A large picture opens at its own size; no width or height: the viewBox gives it.
+    const std::string big = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 600'><circle cx='500' cy='300' r='250' fill='lime'/></svg>";
+    r = loadImage(reinterpret_cast<const uint8_t*>(big.data()), big.size(), "svg");
+    CHECK(r.ok && r.image.width == 1000 && r.image.height == 600);
+    CHECK(readPixel(r.image, 500, 300, px) && px[1] == 1.0f && px[3] == 1.0f);
+    CHECK(readPixel(r.image, 10, 10, px) && px[3] == 0.0f);
+
+    // Not SVG at all, and gzip that is cut short.
+    const std::string text = "hello";
+    CHECK(!loadImage(reinterpret_cast<const uint8_t*>(text.data()), text.size(), "svg").ok);
+    CHECK(!loadImage(svgz.data(), svgz.size() / 2, "svgz").ok);
+#endif
+}
+
 void testGarbage() {
     const uint8_t junk[64] = {1, 2, 3};
-    for (const char* ext : {"png", "exr", "dds", "hdr", "webp", "qoi", "jxl", "ktx2", "avif"}) CHECK(!loadImage(junk, sizeof(junk), ext).ok);
+    for (const char* ext : {"png", "exr", "dds", "hdr", "webp", "qoi", "jxl", "ktx2", "avif", "svg", "svgz"}) CHECK(!loadImage(junk, sizeof(junk), ext).ok);
 }
 
 void testStats() {
@@ -1139,6 +1208,7 @@ int main(int argc, char** argv) {
     testPsdLayers();
     testMetadata();
     testApng();
+    testSvg();
     testGarbage();
     testStats();
     std::printf(failures ? "%d check(s) failed\n" : "all checks passed\n", failures);

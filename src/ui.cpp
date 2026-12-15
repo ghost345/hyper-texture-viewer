@@ -86,6 +86,7 @@ bool uiIsCaption(float x, float y) {
 
 void uiFrame() {
     syncMatchAverage();
+    updateRenderSize();
     const Theme& t = T();
     ImGuiStyle& st = ImGui::GetStyle();
     st.Colors[ImGuiCol_Text] = ImGui::ColorConvertU32ToFloat4(t.tx);

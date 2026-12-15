@@ -10,13 +10,14 @@ Fast image viewer for texture artists on Windows. Early prototype.
 
 **[Download HyperTextureViewer-win64.zip](https://github.com/ghost345/hyper-texture-viewer/releases/latest/download/HyperTextureViewer-win64.zip)** (Windows 10/11, 64-bit). Unzip it anywhere and run `hyper-texture-viewer.exe`; there is no installer. Earlier versions are on the [Releases](https://github.com/ghost345/hyper-texture-viewer/releases) page.
 
-**[Open in the browser](https://ghost345.github.io/hyper-texture-viewer/)**: the same viewer without installing anything (Chrome, Edge, Firefox or Safari with WebGL 2). Files are opened locally and never uploaded. The browser version has no TIFF or HEIC, and no window options such as always on top.
+**[Open in the browser](https://ghost345.github.io/hyper-texture-viewer/)**: the same viewer without installing anything (Chrome, Edge, Firefox or Safari with WebGL 2). Files are opened locally and never uploaded. The browser version has no TIFF, HEIC, EMF or WMF, and no window options such as always on top.
 
 Windows may warn that the app is from an unknown publisher, since the exe is not code-signed: click "More info", then "Run anyway".
 
 ## What works
 
 - Formats: EXR (half, float and uint; scanline and tiled; every compression including DWAA/DWAB, B44, PXR24 and HTJ2K; layers and multipart), DDS (BC1-BC7 including BC6H, uncompressed formats, mip chains, cubemaps, arrays and volumes), Radiance HDR, PNG (8 and 16 bit; APNG: all frames), JPEG, WebP (animations: all frames), AVIF and JPEG XL (8-16 bit, float, HDR in PQ/HLG, BT.2020 and Display P3 converted for display; sequences and animations: all frames), KTX/KTX2 (mip chains, cubemaps, arrays and volumes, Basis Universal transcoded to BC7), QOI, TGA, BMP, PSD (composite and layers, 8 and 16 bit), GIF (all frames).
+- Vector pictures: SVG and SVGZ (gradients, patterns, masks, CSS, text), and on Windows EMF, WMF, EMZ and WMZ (drawn by GDI+). They open at their own size (small icons at 512 px or more) and are drawn again, sharp, once you zoom in past 100%; every size is also in Layers (`L`).
 - Anything else goes through the codecs installed in Windows (WIC): TIFF, JPEG XR, ICO, camera RAW, and HEIC/HEIF when the Microsoft Store HEIF extension is installed.
 - Compressed DDS goes to the GPU as is, so BC textures look exactly as in a game.
 - Images of any size the memory takes: those over the GPU's 16384 px texture limit (or over 512 MB) go to the GPU in tiles, drawn seamlessly, with Color match, Compare and the readout working across them.
@@ -90,6 +91,7 @@ Serve `build-web` over HTTP (for example `python -m http.server`) and open `inde
 | [libjxl 0.11.1](https://github.com/libjxl/libjxl) (with brotli, highway, lcms2) | JPEG XL, fetched by CMake | BSD-3-Clause (lcms2: MIT) |
 | [KTX-Software 4.4.2](https://github.com/KhronosGroup/KTX-Software) | KTX/KTX2 and Basis Universal, fetched by CMake | Apache-2.0 |
 | [qoi](https://github.com/phoboslab/qoi) | QOI | MIT |
+| [lunasvg 3.5.0](https://github.com/sammycage/lunasvg) with plutovg | SVG, fetched by CMake | MIT |
 | [OpenEXR 3.4.9](https://github.com/AcademySoftwareFoundation/openexr) Core (with Imath, libdeflate, OpenJPH) | EXR, fetched by CMake | BSD-3-Clause (libdeflate: MIT, OpenJPH: BSD-2-Clause) |
 | [tinyexr 1.0.9](https://github.com/syoyo/tinyexr) | Writes the EXR files the tests read | BSD-3-Clause |
 

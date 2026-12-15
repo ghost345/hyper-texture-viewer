@@ -1112,7 +1112,8 @@ GpuView* layerThumbnail(int index) {
     std::vector<uint8_t> px;
     const htv::Layer& l = app.image.layers[size_t(index)];
     const bool onScreen = l.mips.empty() && app.image.layerKind != htv::LayerKind::PsdLayers;
-    if (onScreen && index == app.image.shownLayer) {
+    // Every render size of a vector picture is the same picture: the one on screen stands for all of them.
+    if (onScreen && (index == app.image.shownLayer || app.image.layerKind == htv::LayerKind::RenderSizes)) {
         px = renderThumbnailOf(app.image, app.srv, kSize);
     } else if (!l.mips.empty()) {
         size_t level = 0;

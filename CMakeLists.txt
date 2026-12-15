@@ -45,6 +45,7 @@ FetchContent_MakeAvailable(libwebp)
 option(HTV_WITH_JXL "Build the JPEG XL decoder (libjxl)" ON)
 option(HTV_WITH_KTX "Build the KTX/KTX2 decoder (libktx with Basis Universal)" ON)
 option(HTV_WITH_AVIF "Build the AVIF decoder (libavif with dav1d; needs meson and nasm)" ON)
+option(HTV_WITH_SVG "Build the SVG renderer (lunasvg with plutovg)" ON)
 
 # Third-party test suites stay out of the build: a normal variable shadows the cache entry while they configure.
 set(BUILD_TESTING OFF)
@@ -200,11 +201,23 @@ FetchContent_Declare(openexr
     EXCLUDE_FROM_ALL)
 FetchContent_MakeAvailable(openexr)
 
+if(HTV_WITH_SVG)
+    # lunasvg draws SVG 1.1 / Tiny 1.2 (shapes, gradients, patterns, masks, clip paths, CSS, text) with its own
+    # small rasteriser, plutovg, which it carries along. Text uses the fonts in C:\Windows\Fonts, read on first use.
+    set(LUNASVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(PLUTOVG_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(lunasvg
+        GIT_REPOSITORY https://github.com/sammycage/lunasvg.git
+        GIT_TAG v3.5.0
+        GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(lunasvg)
+endif()
+
 unset(BUILD_TESTING)
 
 # Loaders and their third-party decoders, kept free of Windows APIs so tests run anywhere.
 find_package(Threads REQUIRED)
-add_library(htv_image STATIC src/image.cpp src/psd.cpp src/apng.cpp src/metadata.cpp src/exr.cpp src/stats.cpp)
+add_library(htv_image STATIC src/image.cpp src/psd.cpp src/apng.cpp src/metadata.cpp src/exr.cpp src/stats.cpp src/svg.cpp)
 target_compile_options(htv_image PRIVATE ${htv_options})
 target_include_directories(htv_image PUBLIC src third_party)
 target_sources(htv_image PRIVATE src/codecs_modern.cpp)
@@ -220,6 +233,10 @@ endif()
 if(HTV_WITH_AVIF)
     target_compile_definitions(htv_image PRIVATE HTV_HAVE_AVIF)
     target_link_libraries(htv_image PRIVATE avif)
+endif()
+if(HTV_WITH_SVG)
+    target_compile_definitions(htv_image PRIVATE HTV_HAVE_SVG)
+    target_link_libraries(htv_image PRIVATE lunasvg)
 endif()
 if(MSVC)
     # Third-party headers are compiled inside image.cpp; keep their warnings out of the log.
@@ -241,7 +258,7 @@ if(WIN32)
     # Interface fonts (Inter, JetBrains Mono) are linked in as resources.
     configure_file(src/resources.rc.in ${CMAKE_BINARY_DIR}/resources.rc @ONLY)
     add_executable(hyper-texture-viewer WIN32 src/main.cpp src/view.cpp src/render.cpp src/files.cpp src/ui.cpp src/ui_widgets.cpp
-        src/ui_bars.cpp src/ui_views.cpp src/ui_panels.cpp src/ui_settings.cpp src/ui_compare.cpp src/ui_frames.cpp src/keys.cpp src/icons.cpp src/wic_loader.cpp ${CMAKE_BINARY_DIR}/resources.rc)
+        src/ui_bars.cpp src/ui_views.cpp src/ui_panels.cpp src/ui_settings.cpp src/ui_compare.cpp src/ui_frames.cpp src/keys.cpp src/icons.cpp src/wic_loader.cpp src/metafile.cpp ${CMAKE_BINARY_DIR}/resources.rc)
     target_compile_options(hyper-texture-viewer PRIVATE ${htv_options})
     target_compile_definitions(hyper-texture-viewer PRIVATE UNICODE _UNICODE HTV_VERSION="${PROJECT_VERSION}")
     target_link_libraries(hyper-texture-viewer PRIVATE htv_image htv_imgui d3d11 dxgi dwmapi shlwapi windowscodecs ole32
@@ -298,6 +315,9 @@ if(BUILD_TESTING)
     if(HTV_WITH_KTX)
         target_compile_definitions(htv_tests PRIVATE HTV_HAVE_KTX)
         target_link_libraries(htv_tests PRIVATE ktx)
+    endif()
+    if(HTV_WITH_SVG)
+        target_compile_definitions(htv_tests PRIVATE HTV_HAVE_SVG)
     endif()
     if(HTV_WITH_AVIF)
         # libavif's own test images; the tests have no AV1 encoder to make samples with.
