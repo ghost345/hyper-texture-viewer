@@ -157,12 +157,16 @@ void readWicMetadata(IWICImagingFactory* factory, IWICBitmapDecoder* decoder, Im
 const std::vector<std::string>& wicExtensions() {
     static const std::vector<std::string> list = {"tif", "tiff", "heic", "heif", "hif", "avif", "jxl", "jxr", "wdp",
                                                   "hdp", "ico",  "cur",  "dng",  "cr2", "cr3",  "nef", "arw", "orf",
-                                                  "rw2", "raf"};
+                                                  "rw2", "raf", "emf", "wmf", "emz", "wmz"};
     return list;
 }
 
 // Expects COM to be initialised on the calling thread.
 LoadResult loadWithWic(const std::filesystem::path& path) {
+    std::wstring extension = path.extension().wstring();
+    for (wchar_t& c : extension) c = wchar_t(towlower(c));
+    for (const std::string& e : metafileExtensions())
+        if (extension == L"." + std::wstring(e.begin(), e.end())) return loadMetafile(path);
     LoadResult r;
     Ptr<IWICImagingFactory> factory;
     HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.put()));

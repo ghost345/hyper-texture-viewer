@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 // The third-party decoders are compiled here, once.
 #define STB_IMAGE_IMPLEMENTATION
@@ -473,6 +475,10 @@ const std::vector<std::string>& supportedExtensions() {
         l.push_back("ktx");
         l.push_back("ktx2");
 #endif
+#ifdef HTV_HAVE_SVG
+        l.push_back("svg");
+        l.push_back("svgz");
+#endif
         return l;
     }();
     return list;
@@ -525,6 +531,7 @@ LoadResult decodeImage(const uint8_t* data, size_t size, const std::string& exte
     if (extension == "avif") return loadAvif(data, size);
     if (extension == "jxl") return loadJxl(data, size);
     if (extension == "ktx" || extension == "ktx2") return loadKtx(data, size);
+    if (extension == "svg" || extension == "svgz") return loadSvg(data, size);
     // The rest take their sizes as 32-bit values; the Windows codecs read bigger files.
     if (size > size_t(0x7fffffff)) {
         r.error = "files over 2 GB are not supported yet";
@@ -696,8 +703,20 @@ bool showLayer(Image& image, int index) {
     if (index < 0 || index >= int(image.layers.size()) || index == image.shownLayer) return false;
     Layer& old = image.layers[size_t(image.shownLayer)];
     Layer& next = image.layers[size_t(index)];
-    if (next.mips.empty()) return false;
+    const bool vector = image.layerKind == LayerKind::RenderSizes;
+    if (next.mips.empty()) {
+        if (!vector || !image.vector) return false;
+        Surface s;
+        std::string error;
+        try {
+            if (!image.vector->render(next.renderScale, next.width, next.height, s, error)) return false;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+        next.mips.push_back(std::move(s));
+    }
     old.mips = std::move(image.mips);
+    if (vector) old.mips = {};  // drawn again if asked for: a large size holds a lot of memory
     image.mips = std::move(next.mips);
     next.mips.clear();
     image.width = next.width;
@@ -705,6 +724,104 @@ bool showLayer(Image& image, int index) {
     image.format = next.format;
     image.maxValue = next.maxValue;
     image.shownLayer = index;
+    return true;
+}
+
+bool setUpVector(Image& image, std::shared_ptr<const VectorSource> source, float width, float height,
+                 const std::string& what, std::string& error) {
+    if (!source || !(width > 0.0f && height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) {
+        error = "the picture has no size";
+        return false;
+    }
+    // Up to 16384 px a side (the GPU tiles anything larger than a texture) and 64 megapixels (256 MB) in all.
+    constexpr double kMaxSide = 16384.0, kMaxPixels = 64.0 * 1024 * 1024;
+    struct Size {
+        float scale;
+        uint32_t w, h;
+    };
+    std::vector<Size> sizes;
+    for (int k = -4; k <= 10; ++k) {
+        const double s = std::ldexp(1.0, k);
+        const double w = std::max(1.0, std::round(width * s)), h = std::max(1.0, std::round(height * s));
+        if (std::max(w, h) > kMaxSide || w * h > kMaxPixels) break;
+        if (k < 0 && std::max(w, h) < 64.0) continue;  // smaller than the picture only while still worth a look
+        sizes.push_back({float(s), uint32_t(w), uint32_t(h)});
+    }
+    if (sizes.empty()) {  // a picture too large (or too narrow) for any of them: the largest size that fits
+        const double s = std::min({kMaxSide / width, kMaxSide / height, std::sqrt(kMaxPixels / (double(width) * height))});
+        sizes.push_back({float(s), uint32_t(std::max(1.0, std::floor(width * s))), uint32_t(std::max(1.0, std::floor(height * s)))});
+    }
+    // The picture's own size, unless it is a small icon: then the first size at least 512 px across.
+    size_t shown = sizes.size() - 1;
+    for (size_t i = 0; i < sizes.size(); ++i)
+        if (sizes[i].scale >= 1.0f && (std::max(sizes[i].w, sizes[i].h) >= 512 || i + 1 == sizes.size())) {
+            shown = i;
+            break;
+        }
+    Surface first;
+    try {
+        if (!source->render(sizes[shown].scale, sizes[shown].w, sizes[shown].h, first, error)) return false;
+    } catch (const std::bad_alloc&) {
+        error = "not enough memory to draw the picture";
+        return false;
+    }
+    image.layers.clear();
+    for (const Size& z : sizes) {
+        Layer l;
+        char name[32];
+        if (z.scale >= 1.0f) std::snprintf(name, sizeof name, "%g\xC3\x97", double(z.scale));
+        else if (z.scale == std::ldexp(1.0f, int(std::lround(std::log2(z.scale)))))
+            std::snprintf(name, sizeof name, "1/%d\xC3\x97", int(std::lround(1.0f / z.scale)));
+        else std::snprintf(name, sizeof name, "%.2f\xC3\x97", double(z.scale));
+        l.name = name;
+        char detail[48];
+        std::snprintf(detail, sizeof detail, "%u \xC3\x97 %u", z.w, z.h);
+        l.detail = detail;
+        l.width = z.w;
+        l.height = z.h;
+        l.format = source->format;
+        l.renderScale = z.scale;
+        image.layers.push_back(std::move(l));
+    }
+    image.layerKind = sizes.size() > 1 ? LayerKind::RenderSizes : LayerKind::None;
+    if (sizes.size() == 1) image.layers.clear();
+    image.shownLayer = int(shown);
+    image.width = sizes[shown].w;
+    image.height = sizes[shown].h;
+    image.format = source->format;
+    image.mips.clear();
+    image.mips.push_back(std::move(first));
+    char size[64];
+    std::snprintf(size, sizeof size, "%g \xC3\x97 %g", std::round(width * 100.0) / 100.0, std::round(height * 100.0) / 100.0);
+    image.description = what + ", vector, " + size;
+    image.vector = std::move(source);
+    return true;
+}
+
+bool gunzip(const uint8_t* data, size_t size, std::vector<uint8_t>& out) {
+    // RFC 1952: a 10-byte header, optional fields, raw deflate data, then CRC-32 and the size.
+    if (size < 18 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 || size > size_t(0x7fffffff)) return false;
+    const uint8_t flags = data[3];
+    size_t pos = 10;
+    if (flags & 4) {  // FEXTRA
+        if (pos + 2 > size) return false;
+        pos += 2 + size_t(data[pos] | (data[pos + 1] << 8));
+    }
+    for (int bit : {8, 16})  // FNAME, FCOMMENT: zero-terminated
+        if (flags & bit) {
+            while (pos < size && data[pos]) ++pos;
+            ++pos;
+        }
+    if (flags & 2) pos += 2;  // FHCRC
+    if (pos >= size) return false;
+    const uint8_t* tail = data + size - 4;
+    const uint32_t expected = uint32_t(tail[0]) | uint32_t(tail[1]) << 8 | uint32_t(tail[2]) << 16 | uint32_t(tail[3]) << 24;
+    int length = 0;
+    char* raw = stbi_zlib_decode_malloc_guesssize_headerflag(reinterpret_cast<const char*>(data + pos), int(size - pos),
+                                                             int(std::clamp<uint64_t>(expected, 1024, 1u << 30)), &length, 0);
+    if (!raw) return false;
+    out.assign(raw, raw + length);
+    STBI_FREE(raw);
     return true;
 }
 
@@ -723,6 +840,7 @@ const char* layerKindName(LayerKind kind) {
         case LayerKind::IconSizes: return "Sizes";
         case LayerKind::ExrLayers: return "EXR";
         case LayerKind::PsdLayers: return "PSD";
+        case LayerKind::RenderSizes: return "Render size";
         case LayerKind::None: break;
     }
     return "";

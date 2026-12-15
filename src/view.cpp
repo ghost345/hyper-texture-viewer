@@ -319,7 +319,54 @@ void selectLayer(int index) {
     index = ((index % n) + n) % n;
     const uint32_t w = app.image.width, h = app.image.height;
     if (!htv::showLayer(app.image, index)) return;
+    if (app.image.layerKind == htv::LayerKind::RenderSizes) {
+        // A vector picture drawn at another size stays where it was on screen, as large as it was: only
+        // sharper (or lighter on memory). The origin is its top-left corner, so only the zoom changes.
+        const float ratio = float(app.image.width) / float(std::max(w, 1u));
+        app.zoom = std::clamp(app.zoom / ratio, 1.0f / 256.0f, 256.0f);
+        if (app.pixelLocked) {
+            app.lockedX = int(std::floor((float(app.lockedX) + 0.5f) * ratio));
+            app.lockedY = int(std::floor((float(app.lockedY) + 0.5f) * float(app.image.height) / float(std::max(h, 1u))));
+        }
+        layerChanged(false);
+        return;
+    }
     layerChanged(w != app.image.width || h != app.image.height);
+}
+
+void updateRenderSize() {
+    if (!app.hasImage || app.image.layerKind != htv::LayerKind::RenderSizes || app.image.layers.empty()) return;
+    static float lastZoom = 0.0f;
+    static double changedAtMs = 0.0;
+    static int file = -1;
+    if (file != app.fileGeneration) {
+        file = app.fileGeneration;
+        lastZoom = app.zoom;
+        changedAtMs = 0.0;
+    }
+    if (app.zoom != lastZoom) {
+        lastZoom = app.zoom;
+        changedAtMs = nowMs();
+    }
+    if (changedAtMs == 0.0) return;
+    // Wait for the wheel to rest: drawing a large size takes a moment.
+    if (app.dragging || nowMs() - changedAtMs < 250.0) {
+        requestRedraw();
+        return;
+    }
+    changedAtMs = 0.0;
+    if (app.zoom <= 1.001f) return;  // screen pixels are no larger than the drawn ones: already sharp
+    const auto& layers = app.image.layers;
+    const float wanted = layers[size_t(app.image.shownLayer)].renderScale * app.zoom * 0.999f;
+    int target = int(layers.size()) - 1;
+    for (int i = 0; i < int(layers.size()); ++i)
+        if (layers[size_t(i)].renderScale >= wanted) {
+            target = i;
+            break;
+        }
+    if (target <= app.image.shownLayer) return;  // only ever larger: the largest size is as far as it goes
+    selectLayer(target);
+    lastZoom = app.zoom;
 }
 
 void setLayerVisible(int index, bool visible, bool solo) {

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,8 @@ struct Layer {
     int depth = 0;              // how many groups deep
     std::string blend;          // Photoshop's blend key: "norm", "mul ", "pass" (groups)...
     bool clipped = false;       // a clipping mask on the layer below
+    // Vector pictures: how many times the picture's own size this one is drawn at. Drawn when first shown.
+    float renderScale = 0.0f;
 };
 
 // A line of the Info panel: "Camera", "Canon EOS R5".
@@ -109,6 +112,15 @@ enum class LayerKind {
     IconSizes,
     ExrLayers,
     PsdLayers,     // composited: each has its own eye
+    RenderSizes,   // a vector picture (SVG, EMF, WMF) drawn at several sizes, one at a time
+};
+
+// A vector picture that can be drawn again at any size: SVG, or EMF and WMF through Windows.
+struct VectorSource {
+    virtual ~VectorSource() = default;
+    // Draws the picture at `scale` times its own size into `out` (rows of `format` pixels, straight alpha).
+    virtual bool render(float scale, uint32_t width, uint32_t height, Surface& out, std::string& error) const = 0;
+    GpuFormat format = GpuFormat::RGBA8Srgb;
 };
 
 struct Image {
@@ -129,6 +141,7 @@ struct Image {
     Surface fileComposite;       // PSD: the file's own composite, for when every layer is back as saved
     std::vector<Property> metadata;  // colour profile, EXIF, text chunks: the Info panel's Metadata section
     std::vector<Property> exr;       // EXR header details: channels, windows, attributes
+    std::shared_ptr<const VectorSource> vector;  // vector pictures: draws the RenderSizes layers when shown
 };
 
 struct LoadResult {
@@ -153,7 +166,8 @@ bool readPixel(const Image& image, uint32_t x, uint32_t y, float rgba[4]);
 std::string missingNormalZ(const Image& image, const std::string& name);
 
 // Puts layer `index` on screen for the one-at-a-time kinds: its pixels, size and format move into the image,
-// and the previous layer's go back to its entry. False when there is nothing to change.
+// and the previous layer's go back to its entry. Vector pictures draw the size asked for and let go of the
+// previous one. False when there is nothing to change.
 bool showLayer(Image& image, int index);
 
 // PSD: rebuilds mips[0] from the visible layers, blending each over the ones below as Normal (blend modes,
@@ -163,7 +177,16 @@ bool compositeLayers(Image& image);
 // Whether a PSD layer shows: it and every group around it are visible.
 bool layerShows(const Image& image, int index);
 
-// "Cubemap", "Array", "Volume", "Pages", "Sizes", "EXR", "PSD".
+// Vector pictures: lists the sizes to draw `source` at (powers of two around the picture's own `width` x
+// `height`, up to 16384 px a side) as RenderSizes layers, and draws the one to show first: the picture's own
+// size, or for a small icon the first size at least 512 px across. `what` starts the description ("SVG").
+bool setUpVector(Image& image, std::shared_ptr<const VectorSource> source, float width, float height,
+                 const std::string& what, std::string& error);
+
+// Undoes gzip compression (SVGZ, EMZ, WMZ). False when the data is not gzip or is damaged.
+bool gunzip(const uint8_t* data, size_t size, std::vector<uint8_t>& out);
+
+// "Cubemap", "Array", "Volume", "Pages", "Sizes", "EXR", "PSD", "Render size".
 const char* layerKindName(LayerKind kind);
 
 uint16_t floatToHalf(float value);

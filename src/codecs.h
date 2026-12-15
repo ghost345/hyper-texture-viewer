@@ -1,5 +1,5 @@
 // Loaders backed by optional libraries. Each is compiled only when CMake finds its library
-// (HTV_HAVE_AVIF, HTV_HAVE_JXL, HTV_HAVE_KTX); image.cpp dispatches to them.
+// (HTV_HAVE_AVIF, HTV_HAVE_JXL, HTV_HAVE_KTX, HTV_HAVE_SVG); image.cpp dispatches to them.
 #pragma once
 
 #include <cstddef>
@@ -14,6 +14,7 @@ LoadResult loadAvif(const uint8_t* data, size_t size);
 LoadResult loadJxl(const uint8_t* data, size_t size);
 LoadResult loadKtx(const uint8_t* data, size_t size);
 LoadResult loadExr(const uint8_t* data, size_t size);  // exr.cpp, through OpenEXR Core
+LoadResult loadSvg(const uint8_t* data, size_t size);  // svg.cpp, through lunasvg; SVGZ too
 
 // Adds a PSD's layers (8 and 16 bit, RGB and greyscale) to `image`, which holds the file's composite, and its
 // print resolution. Leaves the image as it is when the file has no layers it can read.

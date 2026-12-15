@@ -378,6 +378,9 @@ void advanceFrame();        // the next frame, for the playback timer
 // Layers: the file has cube faces, array or volume slices, pages, EXR or PSD layers to list.
 bool hasLayers();
 void selectLayer(int index);  // one-at-a-time kinds: shows that layer instead
+// Vector pictures: once the zoom rests above 100%, draws the picture again at the size that shows it sharp.
+// Once a frame.
+void updateRenderSize();
 // PSD: shows or hides a layer (or group) and composites again. `solo` shows it alone, or everything again
 // when it already was alone.
 void setLayerVisible(int index, bool visible, bool solo = false);
