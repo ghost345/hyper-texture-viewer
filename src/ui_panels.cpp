@@ -479,8 +479,8 @@ void toggleColorMatch() {
     app.colorMatch = true;
     // The target: the locked pixel or the pixel under the cursor; otherwise the next click on the image.
     int x = app.lockedX, y = app.lockedY;
-    if (app.pixelLocked) setMatchTarget(x, y);
-    else if (windowToPixel(float(app.mouseX), float(app.mouseY), x, y)) setMatchTarget(x, y);
+    if (app.pixelLocked && app.lockedImage == 0) setMatchTarget(x, y);
+    else if (!app.pixelLocked && windowToPixel(float(app.mouseX), float(app.mouseY), x, y)) setMatchTarget(x, y);
 }
 
 void stepMatchRegion(int delta) {

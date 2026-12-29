@@ -27,7 +27,7 @@ void layerChanged(bool sizeChanged) {
     app.imageAlpha = htv::hasTranslucentPixels(app.image);
     app.normalHint = app.fromClipboard ? std::string() : htv::missingNormalZ(app.image, narrow(app.shownPath.filename().wstring()));
     if (app.forcedMip >= app.textureMips) app.forcedMip = -1;
-    if (app.pixelLocked) {
+    if (app.pixelLocked && app.lockedImage == 0) {
         app.lockedX = std::min(app.lockedX, int(app.image.width) - 1);
         app.lockedY = std::min(app.lockedY, int(app.image.height) - 1);
     }
@@ -139,15 +139,35 @@ void rotate(int quarterTurns) {
     app.originY = std::round(cy - h * app.zoom * 0.5f);
 }
 
-bool windowToPixel(float wx, float wy, int& x, int& y) {
+namespace {
+const htv::Image& layerImage(int i) { return i == 0 ? app.image : app.compareSlots[i - 1].image; }
+}  // namespace
+
+void layerPlacement(int i, float& zoom, float& x0, float& y0) {
+    const htv::Image& img = layerImage(i);
+    const float w = float(app.rotation & 1 ? img.height : img.width);
+    const float h = float(app.rotation & 1 ? img.width : img.height);
+    float aw, ah;
+    imageSizeOnScreen(aw, ah);
+    zoom = app.zoom;
+    if (i != 0 && app.compareSameSize && w > 0) zoom = app.zoom * aw / w;
+    const float around = app.tiling != Tiling::Off ? 1.0f : 0.0f;
+    x0 = app.originX - around * w * zoom;
+    y0 = app.originY - around * h * zoom;
+}
+
+bool windowToLayerPixel(int i, float wx, float wy, int& x, int& y) {
     if (!app.hasImage) return false;
-    float x0, y0, x1, y1;
-    shownArea(x0, y0, x1, y1);
-    if (wx < x0 || wy < y0 || wx >= x1 || wy >= y1) return false;
-    const int sw = int(app.rotation & 1 ? app.image.height : app.image.width);
-    const int sh = int(app.rotation & 1 ? app.image.width : app.image.height);
-    const int u = int(std::floor((wx - x0) / app.zoom)), v = int(std::floor((wy - y0) / app.zoom));
-    int du = std::min(u, 3 * sw - 1) % sw, dv = std::min(v, 3 * sh - 1) % sh;
+    const htv::Image& img = layerImage(i);
+    if (!img.width || !img.height) return false;
+    float zoom, x0, y0;
+    layerPlacement(i, zoom, x0, y0);
+    const int sw = int(app.rotation & 1 ? img.height : img.width);
+    const int sh = int(app.rotation & 1 ? img.width : img.height);
+    const int copies = app.tiling != Tiling::Off ? 3 : 1;
+    if (wx < x0 || wy < y0 || wx >= x0 + float(copies * sw) * zoom || wy >= y0 + float(copies * sh) * zoom) return false;
+    const int u = int(std::floor((wx - x0) / zoom)), v = int(std::floor((wy - y0) / zoom));
+    int du = std::min(u, copies * sw - 1) % sw, dv = std::min(v, copies * sh - 1) % sh;
     if (app.flipH) du = sw - 1 - du;
     if (app.flipV) dv = sh - 1 - dv;
     switch (app.rotation) {
@@ -157,6 +177,44 @@ bool windowToPixel(float wx, float wy, int& x, int& y) {
         default: x = sh - 1 - dv; y = du; break;
     }
     return true;
+}
+
+bool windowToPixel(float wx, float wy, int& x, int& y) { return windowToLayerPixel(0, wx, wy, x, y); }
+
+void layerTileAt(int i, float wx, float wy, int& tx, int& ty) {
+    const htv::Image& img = layerImage(i);
+    float zoom, x0, y0;
+    layerPlacement(i, zoom, x0, y0);
+    const float w = std::max(float(app.rotation & 1 ? img.height : img.width) * zoom, 1e-6f);
+    const float h = std::max(float(app.rotation & 1 ? img.width : img.height) * zoom, 1e-6f);
+    tx = std::clamp(int(std::floor((wx - app.originX) / w)), -1, 1);
+    ty = std::clamp(int(std::floor((wy - app.originY) / h)), -1, 1);
+}
+
+int compareLayerAt(float wx) {
+    if (!app.compare || !app.hasImage) return 0;
+    int ids[3];
+    const int n = compareLayers(ids);
+    if (n < 2) return 0;
+    if (app.compareMode != CompareMode::Split) {
+        static const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+        const int a = pairs[app.comparePair][0], b = pairs[app.comparePair][1];
+        const bool ready = (a == 0 || app.compareSlots[a - 1].srv) && app.compareSlots[b - 1].srv;
+        return ready ? a : 0;
+    }
+    float aw, ah;
+    imageSizeOnScreen(aw, ah);
+    for (int k = 0; k < n - 1; ++k)
+        if (wx < app.originX + app.compareShutters[k] * aw * app.zoom) return ids[k];
+    return ids[n - 1];
+}
+
+int compareSecondLayer() {
+    if (!app.compare || !app.hasImage || app.compareMode == CompareMode::Split) return -1;
+    static const int pairs[3][2] = {{0, 1}, {0, 2}, {1, 2}};
+    const int a = pairs[app.comparePair][0], b = pairs[app.comparePair][1];
+    const bool ready = (a == 0 || app.compareSlots[a - 1].srv) && app.compareSlots[b - 1].srv;
+    return ready ? b : -1;
 }
 
 namespace {
@@ -174,13 +232,16 @@ void imageClicked(float wx, float wy) {
     lastClickY = wy;
     if (second) return;
     int x, y;
-    if (!windowToPixel(wx, wy, x, y)) return;
+    // Color match works on A; the lock goes to the image under the cursor (Compare's Split shows several).
+    const int layer = app.colorMatch ? 0 : compareLayerAt(wx);
+    if (!windowToLayerPixel(layer, wx, wy, x, y)) return;
     if (app.colorMatch) {
         setMatchTarget(x, y);
         return;
     }
     lockedBeforeClick = app.pixelLocked;
     app.pixelLocked = true;
+    app.lockedImage = layer;
     app.lockedX = x;
     app.lockedY = y;
 }
@@ -237,9 +298,10 @@ void syncMatchAverage() {
     }
 }
 
-void imageRectToWindow(float x0, float y0, float x1, float y1, float& wx0, float& wy0, float& wx1, float& wy1) {
-    const float sw = float(app.rotation & 1 ? app.image.height : app.image.width);
-    const float sh = float(app.rotation & 1 ? app.image.width : app.image.height);
+void layerRectToWindow(int i, float x0, float y0, float x1, float y1, float& wx0, float& wy0, float& wx1, float& wy1) {
+    const htv::Image& img = layerImage(i);
+    const float sw = float(app.rotation & 1 ? img.height : img.width);
+    const float sh = float(app.rotation & 1 ? img.width : img.height);
     // The inverse of windowToPixel for each corner, on continuous coordinates.
     auto toShown = [&](float x, float y, float& u, float& v) {
         switch (app.rotation) {
@@ -251,13 +313,23 @@ void imageRectToWindow(float x0, float y0, float x1, float y1, float& wx0, float
         if (app.flipH) u = sw - u;
         if (app.flipV) v = sh - v;
     };
+    float zoom, ox, oy;
+    layerPlacement(i, zoom, ox, oy);
+    if (app.tiling != Tiling::Off) {  // the original copy
+        ox += sw * zoom;
+        oy += sh * zoom;
+    }
     float u0, v0, u1, v1;
     toShown(x0, y0, u0, v0);
     toShown(x1, y1, u1, v1);
-    wx0 = app.originX + std::min(u0, u1) * app.zoom;
-    wx1 = app.originX + std::max(u0, u1) * app.zoom;
-    wy0 = app.originY + std::min(v0, v1) * app.zoom;
-    wy1 = app.originY + std::max(v0, v1) * app.zoom;
+    wx0 = ox + std::min(u0, u1) * zoom;
+    wx1 = ox + std::max(u0, u1) * zoom;
+    wy0 = oy + std::min(v0, v1) * zoom;
+    wy1 = oy + std::max(v0, v1) * zoom;
+}
+
+void imageRectToWindow(float x0, float y0, float x1, float y1, float& wx0, float& wy0, float& wx1, float& wy1) {
+    layerRectToWindow(0, x0, y0, x1, y1, wx0, wy0, wx1, wy1);
 }
 
 void showMatchRegion(int index) {
@@ -324,7 +396,7 @@ void selectLayer(int index) {
         // sharper (or lighter on memory). The origin is its top-left corner, so only the zoom changes.
         const float ratio = float(app.image.width) / float(std::max(w, 1u));
         app.zoom = std::clamp(app.zoom / ratio, 1.0f / 256.0f, 256.0f);
-        if (app.pixelLocked) {
+        if (app.pixelLocked && app.lockedImage == 0) {
             app.lockedX = int(std::floor((float(app.lockedX) + 0.5f) * ratio));
             app.lockedY = int(std::floor((float(app.lockedY) + 0.5f) * float(app.image.height) / float(std::max(h, 1u))));
         }
@@ -475,7 +547,7 @@ void adoptLoaded(LoadedFile& f, bool sameSize) {
     if (f.mode != OpenMode::Reload) app.normalHintDismissed = false;
     if (f.mode != OpenMode::Reload) app.dataIsLinear = isFloatFormat(htv::formatInfo(app.image.format));
     if (app.forcedMip >= app.textureMips) app.forcedMip = -1;
-    if (app.pixelLocked) {
+    if (app.pixelLocked && app.lockedImage == 0) {
         app.lockedX = std::min(app.lockedX, int(app.image.width) - 1);
         app.lockedY = std::min(app.lockedY, int(app.image.height) - 1);
     }
