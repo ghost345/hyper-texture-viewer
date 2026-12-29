@@ -371,7 +371,8 @@ void comparePanel() {
     if (!app.compare) return;
     const Theme& t = T();
     const float width = S(300);
-    if (!beginPanel("##compare", ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
+    if (panelMinimized(Panel::Compare)) return;
+    if (!beginPanel(Panel::Compare, ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
         ImGui::End();
         return;
     }
@@ -379,6 +380,7 @@ void comparePanel() {
     const ImVec2 p = ImGui::GetWindowPos();
     const float hh = S(26);
     panelHeader(dl, p, width, hh, "Compare", 12, 9);
+    panelMinimizeButton(dl, Panel::Compare, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)));
     if (smallButton(dl, "close", Icon::Dismiss,
                     ImVec2(p.x + width - S(3) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)), 20, 14, "Close",
                     keyText(Action::Compare)))

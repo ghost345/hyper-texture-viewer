@@ -1,6 +1,7 @@
 // What sits on the image area: overlays, the empty and error cards, loading progress, notices and panels.
 
 #include "ui_internal.h"
+#include "viewer.h"
 
 #include <algorithm>
 #include <cctype>
@@ -72,9 +73,213 @@ bool smallButton(ImDrawList* dl, const char* id, Icon icon, ImVec2 a, float size
     return pressed;
 }
 
+// ---- minimising panels into their buttons ----
+
+namespace {
+
+const char* const kPanelIds[] = {"##info", "##histogram", "##average", "##colormatch",
+                                 "##compare", "##frames", "##settings", "##help"};
+constexpr double kFlightMs = 160.0;  // short: it only shows where the panel went
+
+// A copy of a panel's draw commands, to draw it again moved and scaled while it flies.
+struct PanelPicture {
+    struct Cmd {
+        ImVec4 clip;
+        ImTextureRef tex;
+        unsigned idxStart, idxCount;
+        unsigned vtxStart, vtxCount;  // the vertices its indices use
+    };
+    std::vector<ImDrawVert> vtx;
+    std::vector<unsigned> idx;  // relative to the command's vtxStart
+    std::vector<Cmd> cmds;
+    ImRect rect;
+};
+
+struct PanelState {
+    bool minimized = false;
+    bool pictureWanted = false;  // minimised this frame: take the picture once the panel is drawn
+    int flight = 0;              // +1 flying into the button, -1 flying back out, 0 none
+    double flightStart = 0;
+    ImRect rect;                 // where the panel was last drawn
+    ImRect button, buttonNow;    // last frame's button, and this frame's as the top bar draws
+    PanelPicture picture;
+};
+PanelState panels[int(Panel::Count)];
+ImRect moreButton, moreButtonNow;
+
+PanelState& state(Panel p) { return panels[int(p)]; }
+
+// What says the panel is open: its flag, or the mode it belongs to.
+bool& shownFlag(Panel p) {
+    switch (p) {
+        case Panel::Info: return app.showInfo;
+        case Panel::Histogram: return app.showHistogram;
+        case Panel::Average: return app.showAverage;
+        case Panel::ColorMatch: return app.colorMatch;
+        case Panel::Compare: return app.compare;
+        case Panel::Layers: return app.showFrames;
+        case Panel::Settings: return app.showSettings;
+        case Panel::Help: return app.showHelp;
+        case Panel::Count: break;
+    }
+    return app.showInfo;
+}
+
+void takePicture(PanelState& ps, Panel p) {
+    ps.picture = {};
+    ImGuiWindow* w = ImGui::FindWindowByName(kPanelIds[int(p)]);
+    if (!w || !w->DrawList) return;
+    const ImDrawList& dl = *w->DrawList;
+    PanelPicture& pic = ps.picture;
+    pic.rect = ps.rect;
+    for (const ImDrawCmd& c : dl.CmdBuffer) {
+        if (c.UserCallback || !c.ElemCount) continue;
+        unsigned lo = UINT32_MAX, hi = 0;
+        for (unsigned i = 0; i < c.ElemCount; ++i) {
+            const unsigned v = c.VtxOffset + dl.IdxBuffer[int(c.IdxOffset + i)];
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+        }
+        if (hi >= unsigned(dl.VtxBuffer.Size) || hi - lo >= 65535) continue;
+        PanelPicture::Cmd out{c.ClipRect, c.TexRef, unsigned(pic.idx.size()), c.ElemCount, unsigned(pic.vtx.size()), hi - lo + 1};
+        for (unsigned v = lo; v <= hi; ++v) pic.vtx.push_back(dl.VtxBuffer[int(v)]);
+        for (unsigned i = 0; i < c.ElemCount; ++i) pic.idx.push_back(c.VtxOffset + dl.IdxBuffer[int(c.IdxOffset + i)] - lo);
+        pic.cmds.push_back(out);
+    }
+}
+
+// Where the panel goes: its button, the "..." button when the tool is folded, or the top edge without bars.
+ImRect flightTarget(const PanelState& ps) {
+    if (ps.button.GetWidth() > 0) return ps.button;
+    if (moreButton.GetWidth() > 0) return moreButton;
+    const float cx = ps.rect.GetCenter().x;
+    return ImRect(ImVec2(cx - S(12), app.vpY), ImVec2(cx + S(12), app.vpY + S(24)));
+}
+
+void drawFlight(ImDrawList* fg, const PanelState& ps, float k) {
+    const PanelPicture& pic = ps.picture;
+    const ImRect from = pic.rect, to = flightTarget(ps);
+    if (pic.cmds.empty() || from.GetWidth() < 1 || from.GetHeight() < 1) return;
+    const ImVec2 a(from.Min.x + (to.Min.x - from.Min.x) * k, from.Min.y + (to.Min.y - from.Min.y) * k);
+    const ImVec2 b(from.Max.x + (to.Max.x - from.Max.x) * k, from.Max.y + (to.Max.y - from.Max.y) * k);
+    const float sx = (b.x - a.x) / from.GetWidth(), sy = (b.y - a.y) / from.GetHeight();
+    auto map = [&](ImVec2 v) { return ImVec2(a.x + (v.x - from.Min.x) * sx, a.y + (v.y - from.Min.y) * sy); };
+    const float alpha = 1.0f - 0.75f * k;
+    for (const PanelPicture::Cmd& c : pic.cmds) {
+        const ImVec2 c0 = map(ImVec2(c.clip.x, c.clip.y)), c1 = map(ImVec2(c.clip.z, c.clip.w));
+        fg->PushClipRect(c0, c1, true);
+        fg->PushTexture(c.tex);
+        fg->PrimReserve(int(c.idxCount), int(c.vtxCount));
+        const ImDrawIdx base = ImDrawIdx(fg->_VtxCurrentIdx);
+        for (unsigned v = 0; v < c.vtxCount; ++v) {
+            const ImDrawVert& src = pic.vtx[c.vtxStart + v];
+            const ImU32 col = (src.col & ~IM_COL32_A_MASK) |
+                              (ImU32(float((src.col >> IM_COL32_A_SHIFT) & 0xff) * alpha) << IM_COL32_A_SHIFT);
+            fg->PrimWriteVtx(map(src.pos), src.uv, col);
+        }
+        for (unsigned i = 0; i < c.idxCount; ++i) fg->PrimWriteIdx(ImDrawIdx(base + pic.idx[c.idxStart + i]));
+        fg->PopTexture();
+        fg->PopClipRect();
+    }
+}
+
+void startFlight(PanelState& ps, int direction) {
+    ps.flight = direction;
+    ps.flightStart = ImGui::GetTime() * 1000.0;
+    requestRedraw();
+}
+
+}  // namespace
+
+bool panelMinimized(Panel p) { return state(p).minimized || state(p).flight < 0; }
+
+void togglePanel(Panel p) {
+    PanelState& ps = state(p);
+    if (ps.minimized) {
+        // Back out of the button to where it was.
+        ps.minimized = false;
+        if (!ps.picture.cmds.empty()) startFlight(ps, -1);
+        return;
+    }
+    if (ps.flight < 0) return;  // already on its way out
+    switch (p) {
+        case Panel::ColorMatch: toggleColorMatch(); break;
+        case Panel::Compare: toggleCompare(); break;
+        case Panel::Layers: toggleFramesOrLayers(); break;
+        default: shownFlag(p) = !shownFlag(p); break;
+    }
+}
+
+int panelButtonFlags(Panel p, int off) {
+    if (off || !shownFlag(p)) return off;
+    return state(p).minimized ? kMinimized : kOn;
+}
+
+void setPanelButtonRect(Panel p, ImRect r) { state(p).buttonNow = r; }
+void setMoreButtonRect(ImRect r) { moreButtonNow = r; }
+
+bool anyPanelMinimized(std::initializer_list<Panel> list) {
+    for (Panel p : list)
+        if (shownFlag(p) && state(p).minimized) return true;
+    return false;
+}
+
+void panelMinimizeButton(ImDrawList* dl, Panel p, ImVec2 a) {
+    if (!smallButton(dl, "minimize", Icon::Minimize, a, 20, 14, "Minimize into its button", keyText(
+                     p == Panel::Info ? Action::Info : p == Panel::Histogram ? Action::Histogram
+                     : p == Panel::Average ? Action::AverageColor : p == Panel::ColorMatch ? Action::ColorMatch
+                     : p == Panel::Compare ? Action::Compare : p == Panel::Layers ? Action::Layers
+                     : p == Panel::Settings ? Action::Settings : Action::Help)))
+        return;
+    PanelState& ps = state(p);
+    ps.minimized = true;
+    ps.pictureWanted = true;  // the panel is still drawn this frame; its picture is taken at the end
+}
+
+void beginPanelFrame() {
+    for (int i = 0; i < int(Panel::Count); ++i) {
+        PanelState& ps = panels[i];
+        ps.button = ps.buttonNow;
+        ps.buttonNow = ImRect();
+        // Closed some other way (Esc, its mode turned off): nothing is left minimised.
+        if (!shownFlag(Panel(i))) {
+            ps.minimized = false;
+            ps.flight = 0;
+        }
+    }
+    moreButton = moreButtonNow;
+    moreButtonNow = ImRect();
+}
+
+void panelAnimations() {
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    const double now = ImGui::GetTime() * 1000.0;
+    for (int i = 0; i < int(Panel::Count); ++i) {
+        PanelState& ps = panels[i];
+        if (ps.pictureWanted) {
+            ps.pictureWanted = false;
+            takePicture(ps, Panel(i));
+            if (!ps.picture.cmds.empty()) startFlight(ps, +1);
+            continue;  // the panel itself is on screen this frame
+        }
+        if (!ps.flight) continue;
+        const float t = float(std::clamp((now - ps.flightStart) / kFlightMs, 0.0, 1.0));
+        if (t >= 1.0f) {
+            ps.flight = 0;
+            requestRedraw();  // the panel shows again, or the button's mark settles
+            continue;
+        }
+        // Into the button: speeds up as it goes. Out of it: slows down as it lands.
+        const float k = ps.flight > 0 ? t * t * t : 1.0f - (1.0f - t) * (1.0f - t) * (1.0f - t);
+        drawFlight(fg, ps, ps.flight > 0 ? k : 1.0f - k);
+        requestRedraw();
+    }
+}
+
 // Panel window: translucent, 1 px border, radius 4, dragged anywhere, kept inside the image area and left where
 // the user put it.
-bool beginPanel(const char* id, ImVec2 defaultPos, float width, float height) {
+bool beginPanel(Panel panel, ImVec2 defaultPos, float width, float height) {
+    const char* id = kPanelIds[int(panel)];
     const Theme& t = T();
     ImGui::SetNextWindowPos(defaultPos, ImGuiCond_FirstUseEver);
     if (height > 0) ImGui::SetNextWindowSize(ImVec2(width, height));
@@ -97,6 +302,7 @@ bool beginPanel(const char* id, ImVec2 defaultPos, float width, float height) {
     const ImVec2 c(std::clamp(p.x, app.vpX, std::max(app.vpX, app.vpX + app.vpW - sz.x)),
                    std::clamp(p.y, app.vpY, std::max(app.vpY, app.vpY + app.vpH - sz.y)));
     if (c.x != p.x || c.y != p.y) ImGui::SetWindowPos(c);
+    state(panel).rect = ImRect(c, ImVec2(c.x + sz.x, c.y + sz.y));
     return true;
 }
 
@@ -817,7 +1023,8 @@ void infoPanel() {
     if (!app.showInfo || (!app.hasImage && app.path.empty())) return;
     const Theme& t = T();
     const float width = S(328);
-    if (!beginPanel("##info", ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
+    if (panelMinimized(Panel::Info)) return;
+    if (!beginPanel(Panel::Info, ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
         ImGui::End();
         return;
     }
@@ -827,9 +1034,10 @@ void infoPanel() {
     const float hh = S(26);
     panelHeader(dl, p, width, hh, "Info", 12, 9);
     const float hcy = std::round(p.y + (hh - line() - S(20)) * 0.5f);
-    if (smallButton(dl, "copyall", Icon::Copy, ImVec2(p.x + width - S(3) - S(20) - S(6) - S(20), hcy), 20, 14,
+    if (smallButton(dl, "copyall", Icon::Copy, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20) - S(6) - S(20), hcy), 20, 14,
                     "Copy all as text", nullptr))
         ImGui::SetClipboardText(infoText(sections).c_str());
+    panelMinimizeButton(dl, Panel::Info, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), hcy));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(3) - S(20), hcy), 20, 14, "Close", keyText(Action::Info)))
         app.showInfo = false;
 
@@ -1010,7 +1218,8 @@ void helpPanel() {
     const float headerH = S(30), footerH = S(36);
     const float height = std::min(headerH + S(18) + std::max(bodyH, S(120)) + S(18) + footerH, app.vpH - S(32));
     const ImVec2 def(std::round(app.vpX + (app.vpW - width) * 0.5f), std::round(app.vpY + (app.vpH - height) * 0.5f));
-    if (!beginPanel("##help", def, width, height)) {
+    if (panelMinimized(Panel::Help)) return;
+    if (!beginPanel(Panel::Help, def, width, height)) {
         ImGui::End();
         return;
     }
@@ -1041,7 +1250,9 @@ void helpPanel() {
         drawIcon(dl, Icon::Search, ImVec2(a.x + S(8), std::round(hcy - S(7))), S(14), t.tx3);
     }
     const char* hint = "Esc or F1 to close";
-    drawText(dl, fontRegular, 11, p.x + width - S(4) - S(20) - S(8) - textSize(fontRegular, 11, hint).x, hcy, t.tx3, hint);
+    drawText(dl, fontRegular, 11, p.x + width - S(4) - S(20) - S(2) - S(20) - S(8) - textSize(fontRegular, 11, hint).x, hcy, t.tx3,
+             hint);
+    panelMinimizeButton(dl, Panel::Help, ImVec2(p.x + width - S(4) - S(20) - S(2) - S(20), std::round(hcy - S(10))));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(4) - S(20), std::round(hcy - S(10))), 20, 14, "Close",
                     keyText(Action::Help)))
         app.showHelp = false;
@@ -1098,7 +1309,7 @@ void helpPanel() {
     r.x = p.x + width - padX - bw;
     if (r.button("keys", Icon::Count, "Open Keys settings", kBordered, "Reassign keys in Settings", keyText(Action::Settings))) {
         app.showHelp = false;
-        app.showSettings = true;
+        if (!app.showSettings || panelMinimized(Panel::Settings)) togglePanel(Panel::Settings);
     }
     ImGui::End();
 }

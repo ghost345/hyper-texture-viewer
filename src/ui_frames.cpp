@@ -249,7 +249,8 @@ void framesPanel() {
     const Theme& t = T();
     const float width = S(300);
     // Under the top-right corner, like the other analysis panels.
-    if (!beginPanel("##frames", ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
+    if (panelMinimized(Panel::Layers)) return;
+    if (!beginPanel(Panel::Layers, ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
         ImGui::End();
         return;
     }
@@ -264,6 +265,7 @@ void framesPanel() {
     else std::snprintf(tag, sizeof tag, "%s \xC2\xB7 %d", htv::layerKindName(app.image.layerKind), int(app.image.layers.size()));
     const float titleW = textSize(fontSemibold, 12, title).x;
     drawText(dl, fontRegular, 12, p.x + S(9) + titleW + S(8), p.y + (hh - line()) * 0.5f, t.tx3, tag);
+    panelMinimizeButton(dl, Panel::Layers, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)));
     if (smallButton(dl, "close", Icon::Dismiss,
                     ImVec2(p.x + width - S(3) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)), 20, 14, "Close",
                     keyText(Action::Layers)))
