@@ -575,8 +575,12 @@ void viewportOverlays() {
                 shiftX = float(tx) * float(app.rotation & 1 ? img.height : img.width) * zoom;
                 shiftY = float(ty) * float(app.rotation & 1 ? img.width : img.height) * zoom;
             }
-            const int bx0 = std::max(0, x - half), by0 = std::max(0, y - half);
-            const int bx1 = std::min(int(img.width), x + half + 1), by1 = std::min(int(img.height), y + half + 1);
+            // A forced mip on A: the texels of that mip, each covering 2^mip pixels on a side.
+            const int m = id == 0 && app.forcedMip > 0 && app.forcedMip < app.textureMips ? app.forcedMip : 0;
+            const int tx0 = (x >> m) - half, ty0 = (y >> m) - half;
+            const int bx0 = std::max(0, tx0 << m), by0 = std::max(0, ty0 << m);
+            const int bx1 = std::min(int(img.width), (tx0 + 2 * half + 1) << m);
+            const int by1 = std::min(int(img.height), (ty0 + 2 * half + 1) << m);
             float wx0, wy0, wx1, wy1;
             layerRectToWindow(id, float(bx0), float(by0), float(bx1), float(by1), wx0, wy0, wx1, wy1);
             wx0 = std::round(wx0 + shiftX);

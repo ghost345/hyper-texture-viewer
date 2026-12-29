@@ -19,7 +19,9 @@ struct Readout {
     bool valid = false;       // a pixel is under the cursor (or locked)
     bool readable = false;    // its values could be read
     int layer = 0;            // whose pixel: A (0), or Compare's B (1) or C (2)
-    int x = 0, y = 0;
+    int x = 0, y = 0;         // the image pixel, at full size
+    int mip = 0;              // the mip it is read from: the one shown when a mip is forced
+    int mipX = 0, mipY = 0;   // the texel of that mip: x and y shifted down by mip
     bool inTile = false;
     int tileX = 0, tileY = 0;  // copy of the 3x3 preview relative to the original: -1, 0 or 1
     float raw[4] = {0, 0, 0, 1};      // stored values of the pixel
@@ -48,11 +50,12 @@ const htv::Image& layerImage(int layer) { return layer == 0 ? app.image : app.co
 
 // n x n stored values around (x, y) of A (0), B (1) or C (2), edge pixels repeated. Compare's B and C keep
 // their pixels on the GPU only, as do block-compressed formats.
-bool readBlock(int layer, int x, int y, int n, float* out) {
+// With mip above 0, x and y are that mip's texels, which only the GPU has for every format.
+bool readBlock(int layer, int x, int y, int n, float* out, int mip = 0) {
     const htv::Image& img = layerImage(layer);
     const htv::FormatInfo& info = htv::formatInfo(img.format);
     const int half = n / 2;
-    if (layer == 0 && !info.compressed) {
+    if (layer == 0 && !info.compressed && mip == 0) {
         for (int dy = -half; dy <= half; ++dy)
             for (int dx = -half; dx <= half; ++dx) {
                 const int px = std::clamp(x + dx, 0, int(img.width) - 1);
@@ -62,7 +65,7 @@ bool readBlock(int layer, int x, int y, int n, float* out) {
             }
         return true;
     }
-    if (!readPixelsGpu(x, y, n, out, layer)) return false;
+    if (!readPixelsGpu(x, y, n, out, layer, mip)) return false;
     for (int i = 0; i < n * n; ++i) {
         float* p = out + i * 4;
         if (info.channels == 1) p[1] = p[2] = p[0];
@@ -101,6 +104,10 @@ Readout readPixelUnderCursor() {
         }
     }
     if (!r.valid) return r;
+    // A forced mip is what A shows (B and C always show theirs by zoom), so that mip is what is read.
+    r.mip = r.layer == 0 && app.forcedMip > 0 && app.forcedMip < app.textureMips ? app.forcedMip : 0;
+    r.mipX = r.x >> r.mip;
+    r.mipY = r.y >> r.mip;
 
     // Blend and Difference show two images in one place: the other one is read where this one is.
     const int second = compareSecondLayer();
@@ -133,7 +140,7 @@ Readout readPixelUnderCursor() {
 
     const int n = app.averageSize;
     float block[25 * 4];
-    if (!readBlock(r.layer, r.x, r.y, n, block)) return r;
+    if (!readBlock(r.layer, r.mipX, r.mipY, n, block, r.mip)) return r;
     r.readable = true;
     const bool encode = encodesLinear(r.layer);
     const float* center = block + (n * n / 2) * 4;
@@ -1435,13 +1442,17 @@ void statusRow(ImDrawList* dl, float y0, float W) {
     char buf[96];
     const float xyStart = r.x;
     r.text("X", fontMono, 12, t.tx3);
-    std::snprintf(buf, sizeof buf, "%*s", digits, px.valid ? std::to_string(px.x).c_str() : "-");
+    // With a mip forced, the texel of that mip: the one whose colour is shown.
+    std::snprintf(buf, sizeof buf, "%*s", digits, px.valid ? std::to_string(px.mipX).c_str() : "-");
     r.text(buf, fontMono, 12, t.tx);
     r.text("Y", fontMono, 12, t.tx3);
-    std::snprintf(buf, sizeof buf, "%*s", digits, px.valid ? std::to_string(px.y).c_str() : "-");
+    std::snprintf(buf, sizeof buf, "%*s", digits, px.valid ? std::to_string(px.mipY).c_str() : "-");
     r.text(buf, fontMono, 12, t.tx);
-    tipArea("xy", ImRect(ImVec2(xyStart, r.cy - S(9)), ImVec2(r.x - r.gap, r.cy + S(9))),
-            app.pixelLocked ? "Locked pixel, image coordinates" : "Pixel under the cursor, image coordinates", nullptr);
+    std::string xyTip = app.pixelLocked ? "Locked pixel, image coordinates" : "Pixel under the cursor, image coordinates";
+    if (px.valid && px.mip > 0)
+        xyTip = (app.pixelLocked ? "Locked texel of mip " : "Texel of mip ") + std::to_string(px.mip) + ", in its coordinates (" +
+                std::to_string(px.x) + ", " + std::to_string(px.y) + " at full size)";
+    tipArea("xy", ImRect(ImVec2(xyStart, r.cy - S(9)), ImVec2(r.x - r.gap, r.cy + S(9))), xyTip.c_str(), nullptr);
     if (app.tiling != Tiling::Off) {
         if (px.inTile) std::snprintf(buf, sizeof buf, "tile %d,%d", px.tileX, px.tileY);
         else std::snprintf(buf, sizeof buf, "tile -");

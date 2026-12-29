@@ -298,10 +298,12 @@ float4 psDiffRead(float4 pos : SV_Position) : SV_Target {
 }
 
 // Pixel readout for formats the CPU cannot decode: texels from imageOrigin on, as sampled.
+// With forcedMip above 0, imageOrigin and imageSize are in that mip's texels.
 float4 psRead(float4 pos : SV_Position) : SV_Target {
-    int2 p = clamp(int2(imageOrigin) + int2(pos.xy), 0, int2(imageSize) - 1);
+    int mip = max(forcedMip, 0);
+    int2 p = clamp(int2(imageOrigin) + int2(pos.xy), 0, int2(imageSize) - 1) << mip;
     if (!inTile(p, tileOrigin, tileSize)) discard;
-    return tex.Load(int3(p - int2(tileOrigin), 0));
+    return tex.Load(int3((p - int2(tileOrigin)) >> mip, mip));
 }
 )";
 
@@ -1117,7 +1119,7 @@ ID3D11ShaderResourceView* layerThumbnail(int index) {
     return thumbs[size_t(index)].get();
 }
 
-bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
+bool readPixelsGpu(int x, int y, int n, float* rgba, int layer, int mip) {
     static Readback rb;
     const htv::Image& img = layer == 0 ? app.image : app.compareSlots[layer - 1].image;
     const GpuImage& srv = layer == 0 ? app.srv : app.compareSlots[layer - 1].srv;
@@ -1126,15 +1128,16 @@ bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
     // The same block is asked for every frame while the mouse rests; read it from the GPU only once.
     // One cache per image: Blend and Difference read two every frame.
     struct Cache {
-        int x = -1, y = -1, n = 0, generation = -1;
+        int x = -1, y = -1, n = 0, generation = -1, mip = 0;
         float values[25 * 4];
     };
     static Cache caches[3];
     Cache& k = caches[std::clamp(layer, 0, 2)];
-    if (x != k.x || y != k.y || n != k.n || generation != k.generation) {
+    if (x != k.x || y != k.y || n != k.n || generation != k.generation || mip != k.mip) {
         ViewConstants c{};
-        c.imageSize[0] = float(img.width);
-        c.imageSize[1] = float(img.height);
+        c.imageSize[0] = float(std::max(img.width >> mip, 1u));
+        c.imageSize[1] = float(std::max(img.height >> mip, 1u));
+        c.forcedMip = mip;
         c.imageOrigin[0] = float(x - n / 2);
         c.imageOrigin[1] = float(y - n / 2);
         D3D11_VIEWPORT vp{0, 0, float(n), float(n), 0, 1};
@@ -1147,6 +1150,7 @@ bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
         k.y = y;
         k.n = n;
         k.generation = generation;
+        k.mip = mip;
     }
     std::memcpy(rgba, k.values, size_t(n) * n * 16);
     return true;
