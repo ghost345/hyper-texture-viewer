@@ -23,7 +23,7 @@ Windows may warn that the app is from an unknown publisher, since the exe is not
 - Images of any size the memory takes: those over the GPU's 16384 px texture limit (or over 512 MB) go to the GPU in tiles, drawn seamlessly, with Color match, Compare and the readout working across them.
 - Pixels stay sharp when zoomed in (no filtering at 100% and above). Below 100% the mip chain averages the source pixels, so detail does not flicker or alias.
 - HDR: exposure, black and white points on a log scale over the image's histogram (Auto picks them from the image), tone mapping (linear clip, Reinhard, ACES, AgX), zebra stripes above the white point, NaN/Inf counted and shown in magenta.
-- Single channels, luminance, sRGB or linear interpretation, forced mip level, 3x3 tiling preview. A normal map that seems to have left Z out (two-channel formats such as BC5, or empty blue with red and green around 0.5) gets a warning.
+- Single channels, luminance, sRGB or linear interpretation, forced mip level, tiling preview (3x3, 5x5 or a custom count across and down, with optional borders). A normal map that seems to have left Z out (two-channel formats such as BC5, or empty blue with red and green around 0.5) gets a warning.
 - Alpha over a checkerboard (three sizes), black, grey, white or a custom colour.
 - Pixel readout: coordinates, value in nine formats (click to copy), 3x3 and 5x5 averages, locked pixel, pixel grid, rulers (Ctrl+U) in pixels, centimetres or inches at the file's resolution or one set by hand; a dashed outline always marks the pixels the readout reads.
 - Histogram panel: RGB overlaid, one channel, luminance or a parade, linear or log counts; HDR images on an axis in stops; mean, min and max per channel.

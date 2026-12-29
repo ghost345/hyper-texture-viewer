@@ -77,8 +77,9 @@ Readout readPixelUnderCursor() {
             const float w = float(app.rotation & 1 ? app.image.height : app.image.width) * app.zoom;
             const float h = float(app.rotation & 1 ? app.image.width : app.image.height) * app.zoom;
             r.inTile = true;
-            r.tileX = std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -1, 1);
-            r.tileY = std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -1, 1);
+            const int bx = tilesBefore(0), by = tilesBefore(1);
+            r.tileX = std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -bx, tileCount(0) - 1 - bx);
+            r.tileY = std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -by, tileCount(1) - 1 - by);
         }
     }
     if (!r.valid) return r;
@@ -197,11 +198,13 @@ void zoomMenuItems() {
     }
 }
 
-void textureMenuItems() {
+void colorDataMenuItems() {
     menuHeading("Color data");
     if (menuItem({"sRGB", "Shift+L", !app.dataIsLinear, true, true})) app.dataIsLinear = false;
     if (menuItem({"Linear", "Shift+L", app.dataIsLinear, true, true})) app.dataIsLinear = true;
-    menuSeparator();
+}
+
+void mipMenuItems() {
     menuHeading("Mip level");
     const bool fileMips = app.hasImage && app.textureMips > 1;
     if (menuItem({"Auto", nullptr, app.forcedMip < 0, true, true})) app.forcedMip = -1;
@@ -222,6 +225,13 @@ void textureMenuItems() {
     menuSeparator();
     menuItem({"Cube face", "soon", false, false, true});
     menuItem({"EXR layer", "soon", false, false, true});
+}
+
+// Both, for the "..." menu.
+void textureMenuItems() {
+    colorDataMenuItems();
+    menuSeparator();
+    mipMenuItems();
 }
 
 void alphaMenuItems() {
@@ -290,12 +300,81 @@ void alphaMenuItems() {
     if (menuItem({"Ignore alpha", nullptr, app.ignoreAlpha, true, true})) app.ignoreAlpha = !app.ignoreAlpha;
 }
 
+// A count of Custom tiling copies between - and + buttons; a click on the number types one in.
+bool tileStepper(ImDrawList* dl, const char* id, float x, float cy, int axis, const char* tip) {
+    ImGui::PushID(id);
+    int v = app.customTiles[axis];
+    const float b = 20, field = 30;
+    const float by = std::round(cy - S(b) * 0.5f);
+    if (smallButton(dl, "less", Icon::Minus, ImVec2(x, by), b, 12, tip, nullptr)) --v;
+    char text[8];
+    std::snprintf(text, sizeof text, "%d", v);
+    float typed = float(v);
+    const float fx = x + S(b) + S(2);
+    if (numberField(dl, "count", fx, cy, field, text, typed, tip)) v = int(std::lround(typed));
+    if (smallButton(dl, "more", Icon::Plus, ImVec2(fx + S(field) + S(2), by), b, 12, tip, nullptr)) ++v;
+    ImGui::PopID();
+    v = std::clamp(v, 1, kMaxTileRepeats);
+    if (v == app.customTiles[axis]) return false;
+    app.customTiles[axis] = v;
+    if (app.customTilesLinked) app.customTiles[1 - axis] = v;
+    return true;
+}
+
+// Custom tiling: copies across and down, linked by default so they change together like the presets.
+void customTilesRow() {
+    const Theme& t = T();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = std::max(ImGui::GetContentRegionAvail().x, S(236) - 2 * S(4)), h = S(28);
+    ImGui::Dummy(ImVec2(w, h));
+    const ImVec2 after = ImGui::GetCursorScreenPos();
+    const float cy = std::round(p.y + h * 0.5f);
+    const float stepperW = S(20) + S(2) + S(30) + S(2) + S(20);
+    float x = p.x + S(8) + S(14) + S(8);
+    bool changed = tileStepper(dl, "across", x, cy, 0, "Copies across");
+    x += stepperW + S(5);
+    drawText(dl, fontMono, 11, x, cy, t.tx3, "\xC3\x97");
+    x += textSize(fontMono, 11, "\xC3\x97").x + S(5);
+    changed |= tileStepper(dl, "down", x, cy, 1, "Copies down");
+    x += stepperW + S(6);
+    // The link: on, a change to one count changes both.
+    const ImVec2 la(x, std::round(cy - S(10)));
+    const bool linked = app.customTilesLinked;
+    if (linked) dl->AddRectFilled(la, ImVec2(la.x + S(20), la.y + S(20)), fade(t.acf, 0.25f), S(3));
+    if (smallButton(dl, "link", linked ? Icon::Link : Icon::Unlink, la, 20, 14,
+                    linked ? "Linked: across and down change together" : "Separate counts across and down", nullptr)) {
+        app.customTilesLinked = !linked;
+        if (app.customTilesLinked) app.customTiles[1] = app.customTiles[0];
+        changed = true;
+    }
+    if (changed) {
+        setTiling(Tiling::Custom);
+        saveSettings();
+    }
+    ImGui::SetCursorScreenPos(after);
+}
+
 void tilingMenuItems() {
     menuHeading("Tiling");
     if (menuItem({"Off", keyText(Action::Tiling), app.tiling == Tiling::Off, true, true})) setTiling(Tiling::Off);
-    if (menuItem({"3\xC3\x97" "3 seamless", keyText(Action::Tiling), app.tiling == Tiling::Seamless, true, true})) setTiling(Tiling::Seamless);
-    if (menuItem({"3\xC3\x97" "3 with borders", keyText(Action::Tiling), app.tiling == Tiling::Bordered, true, true}))
-        setTiling(Tiling::Bordered);
+    if (menuItem({"3\xC3\x97" "3", keyText(Action::Tiling), app.tiling == Tiling::Grid3, true, true})) setTiling(Tiling::Grid3);
+    if (menuItem({"5\xC3\x97" "5", keyText(Action::Tiling), app.tiling == Tiling::Grid5, true, true})) setTiling(Tiling::Grid5);
+    MenuItem custom{"Custom", keyText(Action::Tiling), app.tiling == Tiling::Custom, true, true};
+    custom.keepOpen = true;  // to set the counts right away
+    if (menuItem(custom)) setTiling(Tiling::Custom);
+    customTilesRow();
+    menuSeparator();
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = S(24);
+        ImGui::Dummy(ImVec2(S(8) + S(14) + S(8) + textSize(fontRegular, 12, "Borders").x + S(8), h));
+        const ImVec2 after = ImGui::GetCursorScreenPos();
+        if (checkbox(ImGui::GetWindowDrawList(), "borders", p.x + S(8), std::round(p.y + h * 0.5f), "Borders",
+                     app.tileBorders, "Dashed lines between the copies"))
+            saveSettings();
+        ImGui::SetCursorScreenPos(after);
+    }
     menuSeparator();
     menuNote("T cycles through the modes");
 }
@@ -451,24 +530,29 @@ void channelSwitch(Row& row) {
     row.advance(total);
 }
 
-std::string textureModeLabel() {
-    std::string mode = app.dataIsLinear ? "Linear" : "sRGB";
-    if (app.forcedMip >= 0) mode += " \xC2\xB7 Mip " + std::to_string(app.forcedMip);
-    return mode;
-}
+std::string mipLabel() { return app.forcedMip >= 0 ? "Mip " + std::to_string(app.forcedMip) : std::string("Mip auto"); }
 
 void channelsGroup(Row& r, const TopLayout& L) {
     if (!L.shows(Tool::Channels) && !L.shows(Tool::TexMode)) return;
     r.separator(16, 5);
     if (L.shows(Tool::Channels)) channelSwitch(r);
     if (!L.shows(Tool::TexMode)) return;
-    ImRect tr;
-    const std::string mode = textureModeLabel();
-    toggleMenuOnPress(r.dropdown("texmode", mode.c_str(), fontRegular, 12, 22, 7, 4, "Texture mode", nullptr, &tr, noImage(),
-                                 "Linear \xC2\xB7 Mip 10"),
-                      "texmode menu");
-    if (!r.measure && beginMenu("texmode menu", ImVec2(tr.Min.x, tr.Max.y + S(4)))) {
-        textureMenuItems();
+    // Two fields, each as wide as its longest value.
+    ImRect cr;
+    toggleMenuOnPress(r.dropdown("colordata", app.dataIsLinear ? "Linear" : "sRGB", fontRegular, 12, 22, 7, 4,
+                                 "Color data: how stored values are read", keyText(Action::SrgbLinear), &cr, noImage(), "Linear"),
+                      "colordata menu");
+    if (!r.measure && beginMenu("colordata menu", ImVec2(cr.Min.x, cr.Max.y + S(4)))) {
+        colorDataMenuItems();
+        endMenu();
+    }
+    ImRect mr;
+    const std::string mip = mipLabel();
+    toggleMenuOnPress(r.dropdown("mip", mip.c_str(), fontRegular, 12, 22, 7, 4, "Mip level", nullptr, &mr, noImage(),
+                                 "Mip auto"),
+                      "mip menu");
+    if (!r.measure && beginMenu("mip menu", ImVec2(mr.Min.x, mr.Max.y + S(4)))) {
+        mipMenuItems();
         endMenu();
     }
 }
@@ -1228,7 +1312,7 @@ void statusRow(ImDrawList* dl, float y0, float W) {
     if (app.tiling != Tiling::Off) {
         if (px.inTile) std::snprintf(buf, sizeof buf, "tile %d,%d", px.tileX, px.tileY);
         else std::snprintf(buf, sizeof buf, "tile -");
-        r.field("tile", buf, fontMono, 12, t.tx3, "Copy of the tiling preview, relative to the original (0,0)", "tile -1,-1");
+        r.field("tile", buf, fontMono, 12, t.tx3, "Copy of the tiling preview, relative to the original (0,0)", "tile -7,-7");
     }
     r.separator(14, 6);
 

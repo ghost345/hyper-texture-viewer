@@ -167,7 +167,7 @@ void runAction(Action a) {
         case Action::MipDown: app.forcedMip = app.forcedMip <= 0 ? -1 : app.forcedMip - 1; break;
         case Action::MipUp: app.forcedMip = std::min(app.forcedMip + 1, std::max(app.textureMips - 1, 0)); break;
         case Action::AlphaBackground: cycleAlphaBackground(); break;
-        case Action::Tiling: setTiling(Tiling((int(app.tiling) + 1) % 3)); break;
+        case Action::Tiling: setTiling(Tiling((int(app.tiling) + 1) % 4)); break;
 
         case Action::ExposureDown: if (hdr) exposure(-0.5f); break;
         case Action::ExposureUp: if (hdr) exposure(+0.5f); break;

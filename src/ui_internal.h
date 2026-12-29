@@ -97,6 +97,7 @@ struct MenuItem {
     bool checkColumn = false;   // leave room for a check mark
     Icon icon = Icon::Count;    // 14 px icon in front of the label
     const char* value = nullptr;  // value on the right, in secondary mono (instead of `key`)
+    bool keepOpen = false;        // a click leaves the menu open, for settings changed in place
 };
 bool menuItem(const MenuItem& m);
 // An item that opens a submenu to its right while hovered. Returns true while the submenu is open:

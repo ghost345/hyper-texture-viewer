@@ -540,13 +540,14 @@ void viewportOverlays() {
         float x0, y0, x1, y1;
         shownArea(x0, y0, x1, y1);
         pixelGrid(dl);  // every `gridStep` pixels of each shown image, once the cells are big enough
-        // Tile borders for the 3x3 preview.
-        if (app.tiling == Tiling::Bordered) {
-            const float sw = (x1 - x0) / 3, sh = (y1 - y0) / 3;
-            for (int i = 1; i < 3; ++i) {
+        // Borders between the copies of the tiling preview.
+        if (app.tiling != Tiling::Off && app.tileBorders) {
+            const int nx = tileCount(0), ny = tileCount(1);
+            const float sw = (x1 - x0) / float(nx), sh = (y1 - y0) / float(ny);
+            for (int i = 1; i < nx; ++i)
                 dashedLine(dl, ImVec2(std::round(x0 + i * sw), y0), ImVec2(std::round(x0 + i * sw), y1));
+            for (int i = 1; i < ny; ++i)
                 dashedLine(dl, ImVec2(x0, std::round(y0 + i * sh)), ImVec2(x1, std::round(y0 + i * sh)));
-            }
         }
         // Outline around the pixels the readout reads: the one under the cursor or the locked one, with its
         // neighbours when Avg is 3x3 or 5x5.
@@ -563,8 +564,9 @@ void viewportOverlays() {
             if (app.tiling != Tiling::Off) {
                 const float w = float(app.rotation & 1 ? app.image.height : app.image.width) * app.zoom;
                 const float h = float(app.rotation & 1 ? app.image.width : app.image.height) * app.zoom;
-                shiftX = float(std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -1, 1)) * w;
-                shiftY = float(std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -1, 1)) * h;
+                const int bx = tilesBefore(0), by = tilesBefore(1);
+                shiftX = float(std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -bx, tileCount(0) - 1 - bx)) * w;
+                shiftY = float(std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -by, tileCount(1) - 1 - by)) * h;
             }
         }
         if (show) {

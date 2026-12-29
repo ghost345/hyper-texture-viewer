@@ -319,7 +319,7 @@ bool menuItem(const MenuItem& m) {
     const bool pressed = menuRow(m, false, false, hovered);
     if (hovered) closeSubmenus();
     if (pressed) {
-        ImGui::CloseCurrentPopup();
+        if (!m.keepOpen) ImGui::CloseCurrentPopup();
         return true;
     }
     return false;

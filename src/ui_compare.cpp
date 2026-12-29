@@ -246,12 +246,11 @@ GridLayer gridLayer(int i, float left, float right, float weight) {
     imageSizeOnScreen(aw, ah);
     float zoom = app.zoom;
     if (i != 0 && app.compareSameSize && w > 0) zoom = app.zoom * aw / w;
-    const float around = app.tiling != Tiling::Off ? 1.0f : 0.0f;
     GridLayer g;
-    g.x0 = app.originX - around * w * zoom;
-    g.y0 = app.originY - around * h * zoom;
-    g.x1 = app.originX + (1 + around) * w * zoom;
-    g.y1 = app.originY + (1 + around) * h * zoom;
+    g.x0 = app.originX - float(tilesBefore(0)) * w * zoom;
+    g.y0 = app.originY - float(tilesBefore(1)) * h * zoom;
+    g.x1 = g.x0 + float(tileCount(0)) * w * zoom;
+    g.y1 = g.y0 + float(tileCount(1)) * h * zoom;
     g.stepX = g.stepY = float(app.gridStep) * zoom;
     g.left = std::max(left, app.vpX);
     g.right = std::min(right, app.vpX + app.vpW);

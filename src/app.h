@@ -90,7 +90,9 @@ struct GpuImage {
 
 enum class Channel { RGB, R, G, B, A, Luminance };
 enum class AlphaBackground { Checker, Black, Grey, White, Custom, Count };
-enum class Tiling { Off, Seamless, Bordered };
+// Tiling preview: copies of the image around the original, which stays in place.
+enum class Tiling { Off, Grid3, Grid5, Custom };
+constexpr int kMaxTileRepeats = 15;
 enum class ToneMap { LinearClip, Reinhard, Aces, Agx, Count };
 enum class CompareMode { Split, Blend, Difference };
 
@@ -215,6 +217,9 @@ struct App {
     int checkerSize = 0;  // 0, 1, 2: 8, 16 or 32 px cells
     float customBackground[3] = {1.0f, 0.0f, 1.0f};  // magenta: stands out from any texture
     Tiling tiling = Tiling::Off;
+    int customTiles[2] = {3, 3};  // Custom: copies across and down, 1..kMaxTileRepeats
+    bool customTilesLinked = true;  // Custom: changing one count changes the other
+    bool tileBorders = false;       // dashed lines between the copies
     bool grid = false;
     int gridStep = 1;
     bool ruler = false;     // rulers along the top and left of the image area
@@ -346,7 +351,11 @@ void quitApp();
 void openDefaultApps();  // Windows Settings > Default Apps, after registerFileTypes
 void toggleBars();
 void imageSizeOnScreen(float& w, float& h);  // after rotation, in image pixels; one copy when tiling
-// The area the image covers in window pixels: the image itself, or the 3x3 tiling preview around it.
+// Copies across (axis 0) or down (axis 1) in the tiling preview, 1 when it is off; and how many of them sit
+// left of or above the original (the extra copy of an even count goes right or down).
+int tileCount(int axis);
+int tilesBefore(int axis);
+// The area the image covers in window pixels: the image itself, or the tiling preview around it.
 void shownArea(float& x0, float& y0, float& x1, float& y1);
 // Image pixel under a window position, honouring rotation, flips and tiling. False outside the image.
 bool windowToPixel(float wx, float wy, int& x, int& y);
