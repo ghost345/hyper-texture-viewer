@@ -322,9 +322,11 @@ void main() {
 
 const char kRead[] = R"(
 void main() {
-    ivec2 p = clamp(ivec2(imageOrigin) + ivec2(fragPos()), ivec2(0), ivec2(imageSize) - 1);
+    // With forcedMip above 0, imageOrigin and imageSize are in that mip's texels.
+    int mip = max(forcedMip, 0);
+    ivec2 p = clamp(ivec2(imageOrigin) + ivec2(fragPos()), ivec2(0), ivec2(imageSize) - 1) << mip;
     if (!inTile(p, tileOrigin, tileSize)) discard;
-    fragColor = texelFetch(tex, p - ivec2(tileOrigin), 0);
+    fragColor = texelFetch(tex, (p - ivec2(tileOrigin)) >> mip, mip);
 }
 )";
 
@@ -1136,7 +1138,7 @@ GpuView* layerThumbnail(int index) {
     return thumbs[size_t(index)].get();
 }
 
-bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
+bool readPixelsGpu(int x, int y, int n, float* rgba, int layer, int mip) {
     static Readback rb;
     const htv::Image& img = layer == 0 ? app.image : app.compareSlots[layer - 1].image;
     const GpuImage& srv = layer == 0 ? app.srv : app.compareSlots[layer - 1].srv;
@@ -1144,15 +1146,16 @@ bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
     if (!app.hasImage || !srv || !rb.create(5, 5, true)) return false;
     // One cache per image: Blend and Difference read two every frame.
     struct Cache {
-        int x = -1, y = -1, n = 0, generation = -1;
+        int x = -1, y = -1, n = 0, generation = -1, mip = 0;
         float values[25 * 4];
     };
     static Cache caches[3];
     Cache& k = caches[std::clamp(layer, 0, 2)];
-    if (x != k.x || y != k.y || n != k.n || generation != k.generation) {
+    if (x != k.x || y != k.y || n != k.n || generation != k.generation || mip != k.mip) {
         ViewConstants c{};
-        c.imageSize[0] = float(img.width);
-        c.imageSize[1] = float(img.height);
+        c.imageSize[0] = float(std::max(img.width >> mip, 1u));
+        c.imageSize[1] = float(std::max(img.height >> mip, 1u));
+        c.forcedMip = mip;
         c.imageOrigin[0] = float(x - n / 2);
         c.imageOrigin[1] = float(y - n / 2);
         rb.clear();
@@ -1164,6 +1167,7 @@ bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
         k.y = y;
         k.n = n;
         k.generation = generation;
+        k.mip = mip;
     }
     std::memcpy(rgba, k.values, size_t(n) * n * 16);
     return true;

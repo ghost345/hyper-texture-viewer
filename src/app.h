@@ -383,7 +383,8 @@ bool isSrgbFormat(htv::GpuFormat format);         // the GPU decodes sRGB when s
 bool isHighPrecision(const htv::Image& image);     // float or 16-bit: shows the HDR slider row
 // Reads an n x n block of mip 0 around (x, y) through the GPU, for formats the CPU cannot decode.
 // Values are as the shader samples them (sRGB formats decoded to linear). False when unavailable.
-bool readPixelsGpu(int x, int y, int n, float* rgba, int layer = 0);  // layer: A (0), B (1) or C (2)
+// layer: A (0), B (1) or C (2); with mip above 0, x and y are in that mip's texels.
+bool readPixelsGpu(int x, int y, int n, float* rgba, int layer = 0, int mip = 0);
 // Color match: the target becomes the pixel at (x, y); the mask and its regions follow on the next frame.
 bool setMatchTarget(int x, int y);
 // Avg is 1x1 while Color match is on, and goes back to the chosen size when it is off. Once a frame.
