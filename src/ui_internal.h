@@ -113,7 +113,8 @@ std::string layerDetail(const htv::Layer& l, bool psd);
 
 // ---- controls ----
 
-enum ButtonFlags { kOn = 1, kDisabled = 2, kChevron = 4, kMonoLabel = 8, kBordered = 16, kOpen = 32 };
+// kMinimized: a mark under the icon for a panel that sits minimised in this button.
+enum ButtonFlags { kOn = 1, kDisabled = 2, kChevron = 4, kMonoLabel = 8, kBordered = 16, kOpen = 32, kMinimized = 64 };
 
 // Lays out a row of controls left to right; with `measure` set it only adds up their widths.
 struct Row {
@@ -179,9 +180,26 @@ void dashedBox(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col);  // in a theme co
 // A small square button with an icon, inside a chip or panel header.
 bool smallButton(ImDrawList* dl, const char* id, Icon icon, ImVec2 a, float size, float iconSize, const char* tip,
                  const char* key);
+// The floating panels. Each can be minimised into its top bar button (or the "..." menu's, when the tool is
+// folded there): a short animation flies it in, and the button brings it back.
+enum class Panel { Info, Histogram, Average, ColorMatch, Compare, Layers, Settings, Help, Count };
 // Panel window: translucent, 1 px border, radius 4, kept inside the image area. Call ImGui::End() afterwards
-// whatever it returns. `height` 0 sizes the panel to its content.
-bool beginPanel(const char* id, ImVec2 defaultPos, float width, float height = 0);
+// whatever it returns. `height` 0 sizes the panel to its content. Skip it while panelMinimized().
+// whatever it returns. `height` 0 sizes the panel to its content. False while the panel is minimised.
+bool beginPanel(Panel p, ImVec2 defaultPos, float width, float height = 0);
+bool panelMinimized(Panel p);  // also while it flies back out
+// What its button and key do: open a closed panel, close an open one, restore a minimised one.
+void togglePanel(Panel p);
+// kOn while the panel is open, kMinimized while it sits in the button; `off` (kDisabled) wins.
+int panelButtonFlags(Panel p, int off = 0);
+// Where the panel's button is this frame, and the "..." button for tools folded into its menu.
+void setPanelButtonRect(Panel p, ImRect r);
+void setMoreButtonRect(ImRect r);
+bool anyPanelMinimized(std::initializer_list<Panel> panels);
+// The header's minimise button, its top left corner at `a` (20 px, like the close button next to it).
+void panelMinimizeButton(ImDrawList* dl, Panel p, ImVec2 a);
+void beginPanelFrame();     // before the top bar
+void panelAnimations();     // after the panels: takes the picture of a panel being minimised, draws the flights
 // Panel header (.ph): title and the line under it.
 void panelHeader(ImDrawList* dl, ImVec2 p, float w, float h, const char* title, float titleSize, float padL);
 

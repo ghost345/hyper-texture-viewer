@@ -723,26 +723,34 @@ void overlaysGroup(Row& r, const TopLayout& L) {
         toggleRuler();
 }
 
+// A panel's button: opens and closes it, brings it back when minimised, and is where it flies to.
+bool panelTool(Row& r, Panel p, const char* id, Icon icon, int off, const char* tip, Action key) {
+    const float x0 = r.x;
+    const bool pressed = r.button(id, icon, nullptr, panelButtonFlags(p, off), tip, keyText(key));
+    if (!r.measure) {
+        const float top = std::round(r.cy - S(24) * 0.5f);
+        setPanelButtonRect(p, ImRect(ImVec2(x0, top), ImVec2(r.x - r.gap, top + S(24))));
+    }
+    return pressed;
+}
+
 void analysisGroup(Row& r, const TopLayout& L) {
     const bool layers = isAnimation() || hasLayers();  // the button only exists for files with frames or layers
     if (!L.shows(Tool::Match) && !L.shows(Tool::Histogram) && !L.shows(Tool::Average) && !L.shows(Tool::Info) && !(layers && L.shows(Tool::Layers))) return;
     const int off = noImage() ? kDisabled : 0;
     r.separator(16, 5);
-    if (L.shows(Tool::Match) && r.button("match", Icon::ColorMatch, nullptr, (app.colorMatch && !off ? kOn : 0) | off, "Color match",
-                 keyText(Action::ColorMatch)))
-        toggleColorMatch();
-    if (L.shows(Tool::Histogram) && r.button("histogram", Icon::Histogram, nullptr, (app.showHistogram && !off ? kOn : 0) | off, "Histogram", keyText(Action::Histogram)))
-        app.showHistogram = !app.showHistogram;
-    if (L.shows(Tool::Average) && r.button("average", Icon::AverageColor, nullptr, (app.showAverage && !off ? kOn : 0) | off,
-                                           "Average color", keyText(Action::AverageColor)))
-        app.showAverage = !app.showAverage;
+    if (L.shows(Tool::Match) && panelTool(r, Panel::ColorMatch, "match", Icon::ColorMatch, off, "Color match", Action::ColorMatch))
+        togglePanel(Panel::ColorMatch);
+    if (L.shows(Tool::Histogram) && panelTool(r, Panel::Histogram, "histogram", Icon::Histogram, off, "Histogram", Action::Histogram))
+        togglePanel(Panel::Histogram);
+    if (L.shows(Tool::Average) && panelTool(r, Panel::Average, "average", Icon::AverageColor, off, "Average color", Action::AverageColor))
+        togglePanel(Panel::Average);
     const int infoOff = noImage() && app.error.empty() ? kDisabled : 0;
-    if (L.shows(Tool::Info) && r.button("info", Icon::Info, nullptr, (app.showInfo && !infoOff ? kOn : 0) | infoOff, "Info", keyText(Action::Info)))
-        app.showInfo = !app.showInfo;
+    if (L.shows(Tool::Info) && panelTool(r, Panel::Info, "info", Icon::Info, infoOff, "Info", Action::Info))
+        togglePanel(Panel::Info);
     if (layers && L.shows(Tool::Layers) &&
-        r.button("layers", Icon::Layers, nullptr, app.showFrames ? kOn : 0, isAnimation() ? "Frames" : "Layers",
-                 keyText(Action::Layers)))
-        toggleFramesOrLayers();
+        panelTool(r, Panel::Layers, "layers", Icon::Layers, 0, isAnimation() ? "Frames" : "Layers", Action::Layers))
+        togglePanel(Panel::Layers);
 }
 
 // The "..." menu: the tools the bar has no room for, in bar order, a separator between groups.
@@ -790,39 +798,51 @@ void moreMenuItems(const TopLayout& L) {
     if (item(Tool::Grid, 3) && menuItem({"Pixel grid", keyText(Action::Grid), app.grid, !off, false, Icon::Grid})) app.grid = !app.grid;
     if (item(Tool::Ruler, 3) && menuItem({"Ruler", keyText(Action::Ruler), app.ruler, !off, false, Icon::Ruler})) toggleRuler();
     if (item(Tool::Match, 4) && menuItem({"Color match", keyText(Action::ColorMatch), app.colorMatch, !off, false, Icon::ColorMatch}))
-        toggleColorMatch();
+        togglePanel(Panel::ColorMatch);
     if (item(Tool::Histogram, 4) &&
         menuItem({"Histogram", keyText(Action::Histogram), app.showHistogram, !off, false, Icon::Histogram}))
-        app.showHistogram = !app.showHistogram;
+        togglePanel(Panel::Histogram);
     if (item(Tool::Average, 4) &&
         menuItem({"Average color", keyText(Action::AverageColor), app.showAverage, !off, false, Icon::AverageColor}))
-        app.showAverage = !app.showAverage;
+        togglePanel(Panel::Average);
     if (item(Tool::Info, 4) &&
         menuItem({"Info", keyText(Action::Info), app.showInfo, !(off && app.error.empty()), false, Icon::Info}))
-        app.showInfo = !app.showInfo;
+        togglePanel(Panel::Info);
     if ((isAnimation() || hasLayers()) && item(Tool::Layers, 4) &&
         menuItem({isAnimation() ? "Frames" : "Layers", keyText(Action::Layers), app.showFrames, true, false, Icon::Layers}))
-        toggleFramesOrLayers();
+        togglePanel(Panel::Layers);
     if (item(Tool::Compare, 4) && menuItem({"Compare", keyText(Action::Compare), app.compare, !off, false, Icon::Compare}))
-        toggleCompare();
+        togglePanel(Panel::Compare);
     if (!kBrowser && item(Tool::OnTop, 5) && menuItem({"Always on top", keyText(Action::AlwaysOnTop), app.topmost, true, false, Icon::OnTop}))
         setTopmost(!app.topmost);
     if (item(Tool::Settings, 6) && menuItem({"Settings", keyText(Action::Settings), app.showSettings, true, false, Icon::Settings}))
-        app.showSettings = !app.showSettings;
+        togglePanel(Panel::Settings);
     if (item(Tool::Help, 6) && menuItem({"Keyboard shortcuts", keyText(Action::Help), app.showHelp, true, false, Icon::Help}))
-        app.showHelp = !app.showHelp;
+        togglePanel(Panel::Help);
 }
 
 void compareGroup(Row& r, const TopLayout& L) {
     r.separator(16, 5);
     const int cmpOff = noImage() ? kDisabled : 0;
-    if (L.shows(Tool::Compare) && r.button("compare", Icon::Compare, nullptr,
-                 (app.compare && !cmpOff ? kOn : 0) | cmpOff, "Compare", keyText(Action::Compare)))
-        toggleCompare();
+    if (L.shows(Tool::Compare) && panelTool(r, Panel::Compare, "compare", Icon::Compare, cmpOff, "Compare", Action::Compare))
+        togglePanel(Panel::Compare);
     if (!L.menu()) return;
     const float x0 = r.x;
     const bool open = ImGui::IsPopupOpen("more menu");
-    toggleMenuOnPress(r.button("more", Icon::More, nullptr, open ? kOpen : 0, "More tools", nullptr), "more menu");
+    // Marked while a panel whose tool is in the menu sits minimised in it.
+    bool folded = false;
+    const std::pair<Tool, Panel> panelTools[] = {{Tool::Match, Panel::ColorMatch}, {Tool::Histogram, Panel::Histogram},
+                                                 {Tool::Average, Panel::Average},  {Tool::Info, Panel::Info},
+                                                 {Tool::Layers, Panel::Layers},    {Tool::Compare, Panel::Compare},
+                                                 {Tool::Settings, Panel::Settings}, {Tool::Help, Panel::Help}};
+    for (const auto& [tool, panel] : panelTools)
+        if (!L.shows(tool) && anyPanelMinimized({panel})) folded = true;
+    toggleMenuOnPress(r.button("more", Icon::More, nullptr, (open ? kOpen : 0) | (folded ? kMinimized : 0), "More tools", nullptr),
+                      "more menu");
+    if (!r.measure) {
+        const float top = std::round(r.cy - S(24) * 0.5f);
+        setMoreButtonRect(ImRect(ImVec2(x0, top), ImVec2(r.x - r.gap, top + S(24))));
+    }
     if (!r.measure && beginMenu("more menu", ImVec2(x0, r.cy + S(16)), ImVec2(0, 0), S(250))) {
         moreMenuItems(L);
         endMenu();
@@ -856,12 +876,10 @@ void windowTools(Row& r, const TopLayout& L) {
 
 void rightGroup(Row& r, const TopLayout& L) {
     if (!kBrowser) windowTools(r, L);
-    if (L.shows(Tool::Settings) &&
-        r.button("settings", Icon::Settings, nullptr, app.showSettings ? kOn : 0, "Settings", keyText(Action::Settings)))
-        app.showSettings = !app.showSettings;
-    if (L.shows(Tool::Help) &&
-        r.button("help", Icon::Help, nullptr, app.showHelp ? kOn : 0, "Keyboard shortcuts", keyText(Action::Help)))
-        app.showHelp = !app.showHelp;
+    if (L.shows(Tool::Settings) && panelTool(r, Panel::Settings, "settings", Icon::Settings, 0, "Settings", Action::Settings))
+        togglePanel(Panel::Settings);
+    if (L.shows(Tool::Help) && panelTool(r, Panel::Help, "help", Icon::Help, 0, "Keyboard shortcuts", Action::Help))
+        togglePanel(Panel::Help);
     r.x += S(6) - r.gap;  // the margin to the window edge
 }
 

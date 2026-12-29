@@ -105,6 +105,7 @@ void uiFrame() {
     }
 
     clearMenuState();
+    beginPanelFrame();
     viewportOverlays();
     if (app.showBars) {
         rulers();
@@ -119,6 +120,7 @@ void uiFrame() {
     framesPanel();
     settingsPanel();
     helpPanel();
+    panelAnimations();
     dropPrompt();
     notices();
     drawTooltip();
@@ -179,7 +181,7 @@ void runAction(Action a) {
         case Action::LockPixel: toggleLockPixel(); break;
         case Action::CopyValue: copyColorValue(); break;
         case Action::CopyAllFormats: copyAllColorFormats(); break;
-        case Action::ColorMatch: toggleColorMatch(); break;
+        case Action::ColorMatch: togglePanel(Panel::ColorMatch); break;
         case Action::MatchPrevRegion:
             if (app.showFrames && isAnimation()) { app.framePlaying = false; showFrame(app.frameIndex - 1); }
             else if (app.showFrames && hasLayers() && app.image.layerKind != htv::LayerKind::PsdLayers) selectLayer(app.image.shownLayer - 1);
@@ -190,17 +192,17 @@ void runAction(Action a) {
             else if (app.showFrames && hasLayers() && app.image.layerKind != htv::LayerKind::PsdLayers) selectLayer(app.image.shownLayer + 1);
             else stepMatchRegion(+1);
             break;
-        case Action::Histogram: app.showHistogram = !app.showHistogram; break;
-        case Action::AverageColor: app.showAverage = !app.showAverage; break;
-        case Action::Info: app.showInfo = !app.showInfo; break;
-        case Action::Layers: toggleFramesOrLayers(); break;
-        case Action::Compare: toggleCompare(); break;
+        case Action::Histogram: togglePanel(Panel::Histogram); break;
+        case Action::AverageColor: togglePanel(Panel::Average); break;
+        case Action::Info: togglePanel(Panel::Info); break;
+        case Action::Layers: togglePanel(Panel::Layers); break;
+        case Action::Compare: togglePanel(Panel::Compare); break;
 
         case Action::Ruler: toggleRuler(); break;
         case Action::AlwaysOnTop: setTopmost(!app.topmost); break;
         case Action::ClickThrough: setClickThrough(!app.clickThrough); break;
-        case Action::Settings: app.showSettings = !app.showSettings; break;
-        case Action::Help: app.showHelp = !app.showHelp; break;
+        case Action::Settings: togglePanel(Panel::Settings); break;
+        case Action::Help: togglePanel(Panel::Help); break;
         case Action::Quit: quitApp(); break;
         case Action::Count: break;
     }
@@ -229,14 +231,16 @@ bool uiKeyDown(int vk) {
     if (vk == VK_ESCAPE) {
         if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return false;  // ImGui closes the menu
         if (app.loading) cancelLoading();
-        else if (app.showSettings) app.showSettings = false;
-        else if (app.showHelp) app.showHelp = false;
+        // The panels on screen; a minimised one stays in its button. Color match and Compare change the
+        // image itself, so Esc ends them even while their panels are minimised.
+        else if (app.showSettings && !panelMinimized(Panel::Settings)) app.showSettings = false;
+        else if (app.showHelp && !panelMinimized(Panel::Help)) app.showHelp = false;
         else if (app.colorMatch) app.colorMatch = false;
         else if (app.compare) app.compare = false;
-        else if (app.showFrames) app.showFrames = false;
-        else if (app.showInfo) app.showInfo = false;
-        else if (app.showHistogram) app.showHistogram = false;
-        else if (app.showAverage) app.showAverage = false;
+        else if (app.showFrames && !panelMinimized(Panel::Layers)) app.showFrames = false;
+        else if (app.showInfo && !panelMinimized(Panel::Info)) app.showInfo = false;
+        else if (app.showHistogram && !panelMinimized(Panel::Histogram)) app.showHistogram = false;
+        else if (app.showAverage && !panelMinimized(Panel::Average)) app.showAverage = false;
         else if (!kBrowser) quitApp();  // a browser tab is closed by the browser
         else return false;
         return true;

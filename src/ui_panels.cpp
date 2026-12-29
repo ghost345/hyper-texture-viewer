@@ -51,7 +51,8 @@ void histogramPanel() {
     ensureChannelStats();
     const Theme& t = T();
     const float width = S(300);
-    if (!beginPanel("##histogram", ImVec2(app.vpX + S(16), app.vpY + S(16)), width)) {
+    if (panelMinimized(Panel::Histogram)) return;
+    if (!beginPanel(Panel::Histogram, ImVec2(app.vpX + S(16), app.vpY + S(16)), width)) {
         ImGui::End();
         return;
     }
@@ -59,6 +60,7 @@ void histogramPanel() {
     const ImVec2 p = ImGui::GetWindowPos();
     const float hh = S(26);
     panelHeader(dl, p, width, hh, "Histogram", 12, 9);
+    panelMinimizeButton(dl, Panel::Histogram, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(3) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)),
                     20, 14, "Close", keyText(Action::Histogram)))
         app.showHistogram = false;
@@ -278,7 +280,8 @@ void averageColorPanel() {
     const Theme& t = T();
     const float width = S(300);
     // Bottom left, out of the way of the Histogram above it.
-    if (!beginPanel("##average", ImVec2(app.vpX + S(16), app.vpY + std::max(S(16), app.vpH - S(280))), width)) {
+    if (panelMinimized(Panel::Average)) return;
+    if (!beginPanel(Panel::Average, ImVec2(app.vpX + S(16), app.vpY + std::max(S(16), app.vpH - S(280))), width)) {
         ImGui::End();
         return;
     }
@@ -286,6 +289,7 @@ void averageColorPanel() {
     const ImVec2 p = ImGui::GetWindowPos();
     const float hh = S(26);
     panelHeader(dl, p, width, hh, "Average color", 12, 9);
+    panelMinimizeButton(dl, Panel::Average, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(3) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)),
                     20, 14, "Close", keyText(Action::AverageColor)))
         app.showAverage = false;
@@ -512,7 +516,8 @@ void colorMatchPanel() {
     const Theme& t = T();
     const float width = S(300);
     // Top right; under Info when that is open in its place.
-    if (!beginPanel("##colormatch", ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
+    if (panelMinimized(Panel::ColorMatch)) return;
+    if (!beginPanel(Panel::ColorMatch, ImVec2(app.vpX + app.vpW - width - S(16), app.vpY + S(16)), width)) {
         ImGui::End();
         return;
     }
@@ -520,6 +525,7 @@ void colorMatchPanel() {
     const ImVec2 p = ImGui::GetWindowPos();
     const float hh = S(26);
     panelHeader(dl, p, width, hh, "Color match", 12, 9);
+    panelMinimizeButton(dl, Panel::ColorMatch, ImVec2(p.x + width - S(3) - S(20) - S(2) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(3) - S(20), std::round(p.y + (hh - line() - S(20)) * 0.5f)),
                     20, 14, "Close", keyText(Action::ColorMatch)))
         app.colorMatch = false;

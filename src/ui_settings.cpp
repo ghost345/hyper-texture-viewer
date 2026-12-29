@@ -413,14 +413,14 @@ bool settingsKeyDown(KeyBinding k) {
 }
 
 void settingsPanel() {
-    if (!app.showSettings) {
+    if (!app.showSettings || panelMinimized(Panel::Settings)) {
         if (capturing != Action::Count) stopCapture();
         return;
     }
     const Theme& t = T();
     const float width = std::min(S(1160), app.vpW - S(32)), height = std::min(S(820), app.vpH - S(32));
     const ImVec2 def(std::round(app.vpX + (app.vpW - width) * 0.5f), std::round(app.vpY + (app.vpH - height) * 0.5f));
-    if (!beginPanel("##settings", def, width, height)) {
+    if (!beginPanel(Panel::Settings, def, width, height)) {
         ImGui::End();
         return;
     }
@@ -430,7 +430,9 @@ void settingsPanel() {
     panelHeader(dl, p, width, headerH, "Settings", 13, 12);
     const float hcy = p.y + (headerH - line()) * 0.5f;
     const char* hint = "Changes apply immediately";
-    drawText(dl, fontRegular, 11, p.x + width - S(4) - S(20) - S(8) - textSize(fontRegular, 11, hint).x, hcy, t.tx3, hint);
+    drawText(dl, fontRegular, 11, p.x + width - S(4) - S(20) - S(2) - S(20) - S(8) - textSize(fontRegular, 11, hint).x, hcy, t.tx3,
+             hint);
+    panelMinimizeButton(dl, Panel::Settings, ImVec2(p.x + width - S(4) - S(20) - S(2) - S(20), std::round(hcy - S(10))));
     if (smallButton(dl, "close", Icon::Dismiss, ImVec2(p.x + width - S(4) - S(20), std::round(hcy - S(10))), 20, 14, "Close",
                     keyText(Action::Settings)))
         app.showSettings = false;

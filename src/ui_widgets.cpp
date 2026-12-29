@@ -430,6 +430,11 @@ bool Row::button(const char* id, Icon icon, const char* label, int flags, const 
     }
     if (flags & kChevron)
         drawIcon(dl, Icon::Chevron, ImVec2(cx + S(3), std::round(cy - S(5))), S(10), fade(fg, 0.75f));
+    // A panel minimised into this button: a short accent bar under the icon, like a taskbar's.
+    if (flags & kMinimized) {
+        const float mw = S(8), mh = std::max(S(2), line() * 2), mx = std::round((a.x + b.x - mw) * 0.5f);
+        dl->AddRectFilled(ImVec2(mx, b.y - mh - line()), ImVec2(mx + mw, b.y - line()), t.ac, mh * 0.5f);
+    }
     hole(ImRect(a, b));
     requestTip(ImRect(a, b), tip, key, !topBar);
     advance(w);
