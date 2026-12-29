@@ -247,6 +247,51 @@ void zoomMenuItems() {
     }
 }
 
+// The pictures a texture holds one at a time: cubemap faces, array or volume slices, EXR layers. Picking one
+// shows it, as the Layers panel does. Files without them keep the two headings, greyed out.
+void layerMenuItems() {
+    const htv::Image& img = app.image;
+    const htv::LayerKind kind = hasLayers() ? img.layerKind : htv::LayerKind::None;
+    const char* heading = nullptr;
+    switch (kind) {
+        case htv::LayerKind::CubeFaces: heading = "Cube face"; break;
+        case htv::LayerKind::ArraySlices: heading = "Array slice"; break;
+        case htv::LayerKind::VolumeSlices: heading = "Volume slice"; break;
+        case htv::LayerKind::ExrLayers: heading = "EXR layer"; break;
+        default: break;
+    }
+    if (!heading) {
+        menuItem({"Cube face", nullptr, false, false, true});
+        menuItem({"EXR layer", nullptr, false, false, true});
+        return;
+    }
+    menuHeading(heading);
+    const int n = int(img.layers.size());
+    // A long list (a volume, a big array) shows the ones around the current layer; the panel has them all.
+    constexpr int kMaxRows = 16;
+    int first = 0, last = n;
+    if (n > kMaxRows) {
+        first = std::clamp(img.shownLayer - kMaxRows / 2, 0, n - kMaxRows);
+        last = first + kMaxRows;
+    }
+    for (int i = first; i < last; ++i) {
+        const htv::Layer& l = img.layers[size_t(i)];
+        const std::string detail = layerDetail(l, false);
+        ImGui::PushID(i);
+        MenuItem m{l.name.c_str(), nullptr, img.shownLayer == i, true, true};
+        if (!detail.empty()) m.value = detail.c_str();
+        if (menuItem(m) && img.shownLayer != i) selectLayer(i);
+        ImGui::PopID();
+    }
+    if (n > kMaxRows) {
+        char note[64];
+        std::snprintf(note, sizeof note, "%d of %d shown", last - first, n);
+        menuNote(note, keyText(Action::Layers), "lists all");
+    } else {
+        menuNote("All in the Layers panel", keyText(Action::Layers));
+    }
+}
+
 void colorDataMenuItems() {
     menuHeading("Color data");
     if (menuItem({"sRGB", "Shift+L", !app.dataIsLinear, true, true})) app.dataIsLinear = false;
@@ -272,8 +317,7 @@ void mipMenuItems() {
     }
     menuNote("[ and ] step through the mips");
     menuSeparator();
-    menuItem({"Cube face", "soon", false, false, true});
-    menuItem({"EXR layer", "soon", false, false, true});
+    layerMenuItems();
 }
 
 // Both, for the "..." menu.

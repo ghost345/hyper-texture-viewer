@@ -11,6 +11,24 @@
 #include <cstdio>
 
 namespace htv::ui {
+
+// What tells a layer apart besides its name.
+std::string layerDetail(const htv::Layer& l, bool psd) {
+    if (psd) {
+        if (l.group || l.opacity >= 1.0f) return l.detail;
+        char t[16];
+        std::snprintf(t, sizeof t, "%d%%", int(std::lround(l.opacity * 100.0f)));
+        return t;
+    }
+    if (!l.detail.empty() || app.image.layerKind == htv::LayerKind::IconSizes) return l.detail;
+    if (l.width != app.image.layers[0].width || l.height != app.image.layers[0].height) {
+        char t[32];
+        std::snprintf(t, sizeof t, "%u \xC3\x97 %u", l.width, l.height);
+        return t;
+    }
+    return {};
+}
+
 namespace {
 
 // A square icon button inside the panel; `glyph` draws into a 24-unit box at the given origin and size.
@@ -101,23 +119,6 @@ void framesBody(ImDrawList* dl, ImVec2 p, float width) {
 
 constexpr float kRowH = 32;
 constexpr int kMaxRows = 10;
-
-// What tells a layer apart besides its name.
-std::string layerDetail(const htv::Layer& l, bool psd) {
-    if (psd) {
-        if (l.group || l.opacity >= 1.0f) return l.detail;
-        char t[16];
-        std::snprintf(t, sizeof t, "%d%%", int(std::lround(l.opacity * 100.0f)));
-        return t;
-    }
-    if (!l.detail.empty() || app.image.layerKind == htv::LayerKind::IconSizes) return l.detail;
-    if (l.width != app.image.layers[0].width || l.height != app.image.layers[0].height) {
-        char t[32];
-        std::snprintf(t, sizeof t, "%u \xC3\x97 %u", l.width, l.height);
-        return t;
-    }
-    return {};
-}
 
 void layerRow(ImDrawList* dl, int i, float x0, float y, float width, bool psd) {
     const Theme& t = T();
