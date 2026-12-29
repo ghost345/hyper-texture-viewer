@@ -247,24 +247,31 @@ void zoomMenuItems() {
     }
 }
 
-// The pictures a texture holds one at a time: cubemap faces, array or volume slices, EXR layers. Picking one
-// shows it, as the Layers panel does. Files without them keep the two headings, greyed out.
+// The pictures a texture holds one at a time: cubemap faces, array or volume slices, EXR layers. The top
+// bar shows a dropdown for them only when the file has them. Null when it has none.
+const char* layerPickerName() {
+    if (!hasLayers()) return nullptr;
+    switch (app.image.layerKind) {
+        case htv::LayerKind::CubeFaces: return "Cube face";
+        case htv::LayerKind::ArraySlices: return "Array slice";
+        case htv::LayerKind::VolumeSlices: return "Volume slice";
+        case htv::LayerKind::ExrLayers: return "EXR layer";
+        default: return nullptr;
+    }
+}
+
+// The dropdown's value: "Face +X", "Slice 3", or the EXR layer's name.
+std::string layerPickerLabel(int index) {
+    const htv::Layer& l = app.image.layers[size_t(index)];
+    std::string label = app.image.layerKind == htv::LayerKind::CubeFaces && l.name.size() <= 2 ? "Face " + l.name : l.name;
+    return ellipsize(fontRegular, 12, label, S(160));
+}
+
+// Picking one shows it, as the Layers panel does.
 void layerMenuItems() {
     const htv::Image& img = app.image;
-    const htv::LayerKind kind = hasLayers() ? img.layerKind : htv::LayerKind::None;
-    const char* heading = nullptr;
-    switch (kind) {
-        case htv::LayerKind::CubeFaces: heading = "Cube face"; break;
-        case htv::LayerKind::ArraySlices: heading = "Array slice"; break;
-        case htv::LayerKind::VolumeSlices: heading = "Volume slice"; break;
-        case htv::LayerKind::ExrLayers: heading = "EXR layer"; break;
-        default: break;
-    }
-    if (!heading) {
-        menuItem({"Cube face", nullptr, false, false, true});
-        menuItem({"EXR layer", nullptr, false, false, true});
-        return;
-    }
+    const char* heading = layerPickerName();
+    if (!heading) return;
     menuHeading(heading);
     const int n = int(img.layers.size());
     // A long list (a volume, a big array) shows the ones around the current layer; the panel has them all.
@@ -316,8 +323,6 @@ void mipMenuItems() {
         }
     }
     menuNote("[ and ] step through the mips");
-    menuSeparator();
-    layerMenuItems();
 }
 
 // Both, for the "..." menu.
@@ -325,6 +330,10 @@ void textureMenuItems() {
     colorDataMenuItems();
     menuSeparator();
     mipMenuItems();
+    if (layerPickerName()) {
+        menuSeparator();
+        layerMenuItems();
+    }
 }
 
 void alphaMenuItems() {
@@ -645,6 +654,23 @@ void channelsGroup(Row& r, const TopLayout& L) {
     if (!r.measure && beginMenu("mip menu", ImVec2(mr.Min.x, mr.Max.y + S(4)))) {
         mipMenuItems();
         endMenu();
+    }
+    // Cube face / slice / EXR layer: only for files that have them. As wide as the longest one.
+    if (const char* kind = layerPickerName()) {
+        std::string widest;
+        for (int i = 0; i < int(app.image.layers.size()); ++i) {
+            std::string label = layerPickerLabel(i);
+            if (textSize(fontRegular, 12, label.c_str()).x > textSize(fontRegular, 12, widest.c_str()).x) widest = std::move(label);
+        }
+        const std::string shown = layerPickerLabel(app.image.shownLayer);
+        ImRect lr;
+        toggleMenuOnPress(r.dropdown("layer", shown.c_str(), fontRegular, 12, 22, 7, 4, kind, nullptr, &lr, false,
+                                     widest.c_str()),
+                          "layer menu");
+        if (!r.measure && beginMenu("layer menu", ImVec2(lr.Min.x, lr.Max.y + S(4)))) {
+            layerMenuItems();
+            endMenu();
+        }
     }
 }
 
