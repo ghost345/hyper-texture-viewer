@@ -426,12 +426,8 @@ void customTilesRow() {
     const float stepperW = S(20) + S(2) + S(30) + S(2) + S(20);
     float x = p.x + S(8) + S(14) + S(8);
     bool changed = tileStepper(dl, "across", x, cy, 0, "Copies across");
-    x += stepperW + S(5);
-    drawText(dl, fontMono, 11, x, cy, t.tx3, "\xC3\x97");
-    x += textSize(fontMono, 11, "\xC3\x97").x + S(5);
-    changed |= tileStepper(dl, "down", x, cy, 1, "Copies down");
-    x += stepperW + S(6);
-    // The link: on, a change to one count changes both.
+    x += stepperW + S(4);
+    // The link between the counts: on, a change to one changes both.
     const ImVec2 la(x, std::round(cy - S(10)));
     const bool linked = app.customTilesLinked;
     if (linked) dl->AddRectFilled(la, ImVec2(la.x + S(20), la.y + S(20)), fade(t.acf, 0.25f), S(3));
@@ -441,6 +437,8 @@ void customTilesRow() {
         if (app.customTilesLinked) app.customTiles[1] = app.customTiles[0];
         changed = true;
     }
+    x += S(20) + S(4);
+    changed |= tileStepper(dl, "down", x, cy, 1, "Copies down");
     if (changed) {
         setTiling(Tiling::Custom);
         saveSettings();
