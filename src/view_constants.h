@@ -22,8 +22,7 @@ struct ViewConstants {
     uint32_t signedValues;
     uint32_t rotation;
     uint32_t flips;
-    float tiles;
-    uint32_t reserved;
+    float tiles[2];  // copies across and down: 1 x 1 without tiling
     int32_t forcedMip;
     float invGamma;
     float checkerSize;
@@ -60,7 +59,7 @@ static_assert(sizeof(ViewConstants) % 16 == 0, "constant buffer size must be a m
 inline constexpr float kCheckerSizes[3] = {8, 16, 32};
 inline constexpr float kSolidBackgrounds[3] = {0.0f, 0.5f, 1.0f};  // black, middle grey, white
 
-inline ViewConstants makeConstants(const htv::Image& image, float originX, float originY, float zoom, float tiles,
+inline ViewConstants makeConstants(const htv::Image& image, float originX, float originY, float zoom, bool tiled,
                                    float checkerSize, const UiColors& colors) {
     const htv::FormatInfo& info = htv::formatInfo(image.format);
     ViewConstants c{};
@@ -79,7 +78,8 @@ inline ViewConstants makeConstants(const htv::Image& image, float originX, float
     c.signedValues = info.snorm ? 1u : 0u;
     c.rotation = uint32_t(app.rotation);
     c.flips = (app.flipH ? 1u : 0u) | (app.flipV ? 2u : 0u);
-    c.tiles = tiles;
+    c.tiles[0] = tiled ? float(tileCount(0)) : 1.0f;
+    c.tiles[1] = tiled ? float(tileCount(1)) : 1.0f;
     c.forcedMip = app.forcedMip;
     // Range, tone mapping and gamma belong to the HDR row, which only float and 16-bit images show.
     c.invGamma = hdr ? 1.0f / app.gamma : 1.0f;

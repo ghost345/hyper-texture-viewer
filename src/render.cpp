@@ -33,8 +33,7 @@ cbuffer View : register(b0) {
     uint signedValues;     // snorm data in [-1, 1]
     uint rotation;         // quarter turns clockwise
     uint flips;            // 1 horizontal, 2 vertical
-    float tiles;           // 1, or 3 for the 3x3 tiling preview
-    uint reserved;         // keeps the layout
+    float2 tiles;          // copies across and down in the tiling preview, (1, 1) without it
     int forcedMip;         // -1: pick the mip from the zoom
     float invGamma;
     float checkerSize;     // target pixels per checker cell
@@ -111,7 +110,7 @@ bool imagePos(float2 pos, out float2 ip) {
     float2 shownSize = (rotation & 1) ? imageSize.yx : imageSize;
     float2 d = (pos - imageOrigin) / zoom;
     ip = float2(0, 0);
-    if (d.x < 0 || d.y < 0 || d.x >= shownSize.x * tiles || d.y >= shownSize.y * tiles) return false;
+    if (d.x < 0 || d.y < 0 || d.x >= shownSize.x * tiles.x || d.y >= shownSize.y * tiles.y) return false;
     d = fmod(d, shownSize);
     if (flips & 1) d.x = shownSize.x - d.x;
     if (flips & 2) d.y = shownSize.y - d.y;
@@ -726,9 +725,8 @@ void layerView(const CompareImage& l, float& zoom, float& x0, float& y0) {
     imageSizeOnScreen(aw, ah);
     zoom = app.zoom;
     if (l.image != &app.image && app.compareSameSize && w > 0) zoom = app.zoom * aw / w;
-    const float around = app.tiling != Tiling::Off ? 1.0f : 0.0f;
-    x0 = app.originX - around * w * zoom;
-    y0 = app.originY - around * h * zoom;
+    x0 = app.originX - float(tilesBefore(0)) * w * zoom;
+    y0 = app.originY - float(tilesBefore(1)) * h * zoom;
 }
 
 // Constants for drawing layer i into the viewport.
@@ -736,7 +734,7 @@ ViewConstants layerConstants(int i, const UiColors& colors) {
     const CompareImage l = layer(i);
     float zoom, x0, y0;
     layerView(l, zoom, x0, y0);
-    ViewConstants c = makeConstants(*l.image, x0, y0, zoom, app.tiling == Tiling::Off ? 1.0f : 3.0f,
+    ViewConstants c = makeConstants(*l.image, x0, y0, zoom, true,
                                     std::round(kCheckerSizes[app.checkerSize] * app.scale), colors);
     if (i != 0) {
         c.matchOutline = 0;  // the mask is A's
@@ -979,7 +977,7 @@ void render() {
     } else if (app.hasImage && app.srv) {
         float x0, y0, x1, y1;
         shownArea(x0, y0, x1, y1);
-        const ViewConstants c = makeConstants(app.image, x0, y0, app.zoom, app.tiling == Tiling::Off ? 1.0f : 3.0f,
+        const ViewConstants c = makeConstants(app.image, x0, y0, app.zoom, true,
                                               std::round(kCheckerSizes[app.checkerSize] * app.scale), colors);
         // SV_Position is in window pixels whatever the viewport; the viewport only clips to the image area.
         D3D11_VIEWPORT vp{app.vpX, app.vpY, app.vpW, app.vpH, 0, 1};
@@ -1023,7 +1021,7 @@ std::vector<uint8_t> renderThumbnailOf(const htv::Image& image, const GpuImage& 
     const float h = float(app.rotation & 1 ? image.width : image.height);
     const float zoom = float(size) / (contain ? std::max(w, h) : std::min(w, h));
     ViewConstants c =
-        makeConstants(image, (size - w * zoom) * 0.5f, (size - h * zoom) * 0.5f, zoom, 1.0f, 4.0f, uiColors());
+        makeConstants(image, (size - w * zoom) * 0.5f, (size - h * zoom) * 0.5f, zoom, false, 4.0f, uiColors());
     c.clipping = 0;
     c.matchOutline = 0;
     c.forcedMip = -1;

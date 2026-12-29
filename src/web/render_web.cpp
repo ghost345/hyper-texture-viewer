@@ -55,8 +55,7 @@ layout(std140) uniform View {
     uint signedValues;
     uint rotation;
     uint flips;
-    float tiles;
-    uint reserved;
+    vec2 tiles;
     int forcedMip;
     float invGamma;
     float checkerSize;
@@ -130,7 +129,7 @@ bool imagePos(vec2 pos, out vec2 ip) {
     vec2 shownSize = (rotation & 1u) != 0u ? imageSize.yx : imageSize;
     vec2 d = (pos - imageOrigin) / zoom;
     ip = vec2(0.0);
-    if (d.x < 0.0 || d.y < 0.0 || d.x >= shownSize.x * tiles || d.y >= shownSize.y * tiles) return false;
+    if (d.x < 0.0 || d.y < 0.0 || d.x >= shownSize.x * tiles.x || d.y >= shownSize.y * tiles.y) return false;
     d = mod(d, shownSize);
     if ((flips & 1u) != 0u) d.x = shownSize.x - d.x;
     if ((flips & 2u) != 0u) d.y = shownSize.y - d.y;
@@ -864,16 +863,15 @@ void layerView(const CompareImage& l, float& zoom, float& x0, float& y0) {
     imageSizeOnScreen(aw, ah);
     zoom = app.zoom;
     if (l.image != &app.image && app.compareSameSize && w > 0) zoom = app.zoom * aw / w;
-    const float around = app.tiling != Tiling::Off ? 1.0f : 0.0f;
-    x0 = app.originX - around * w * zoom;
-    y0 = app.originY - around * h * zoom;
+    x0 = app.originX - float(tilesBefore(0)) * w * zoom;
+    y0 = app.originY - float(tilesBefore(1)) * h * zoom;
 }
 
 ViewConstants layerConstants(int i, const UiColors& colors) {
     const CompareImage l = layer(i);
     float zoom, x0, y0;
     layerView(l, zoom, x0, y0);
-    ViewConstants c = makeConstants(*l.image, x0, y0, zoom, app.tiling == Tiling::Off ? 1.0f : 3.0f,
+    ViewConstants c = makeConstants(*l.image, x0, y0, zoom, true,
                                     std::round(kCheckerSizes[app.checkerSize] * app.scale), colors);
     if (i != 0) {
         c.matchOutline = 0;
@@ -1026,7 +1024,7 @@ void render() {
     } else if (app.hasImage && app.srv) {
         float x0, y0, x1, y1;
         shownArea(x0, y0, x1, y1);
-        const ViewConstants c = makeConstants(app.image, x0, y0, app.zoom, app.tiling == Tiling::Off ? 1.0f : 3.0f,
+        const ViewConstants c = makeConstants(app.image, x0, y0, app.zoom, true,
                                               std::round(kCheckerSizes[app.checkerSize] * app.scale), colors);
         drawImage(canvasTarget(), int(app.vpX), int(app.vpY), int(std::ceil(app.vpW)), int(std::ceil(app.vpH)), c,
                   gl.main, c.matchOutline ? &app.matchMask : nullptr);
@@ -1046,7 +1044,7 @@ std::vector<uint8_t> renderThumbnailOf(const htv::Image& image, const GpuImage& 
     const float h = float(app.rotation & 1 ? image.width : image.height);
     const float zoom = float(size) / (contain ? std::max(w, h) : std::min(w, h));
     ViewConstants c =
-        makeConstants(image, (size - w * zoom) * 0.5f, (size - h * zoom) * 0.5f, zoom, 1.0f, 4.0f, uiColors());
+        makeConstants(image, (size - w * zoom) * 0.5f, (size - h * zoom) * 0.5f, zoom, false, 4.0f, uiColors());
     c.clipping = 0;
     c.matchOutline = 0;
     c.forcedMip = -1;

@@ -89,15 +89,25 @@ void imageSizeOnScreen(float& w, float& h) {
     h = float(app.rotation & 1 ? app.image.width : app.image.height);
 }
 
-// The origin is always the original image; tiling adds a copy on every side of it.
+int tileCount(int axis) {
+    switch (app.tiling) {
+        case Tiling::Off: return 1;
+        case Tiling::Grid3: return 3;
+        case Tiling::Grid5: return 5;
+        default: return std::clamp(app.customTiles[axis], 1, kMaxTileRepeats);
+    }
+}
+
+int tilesBefore(int axis) { return (tileCount(axis) - 1) / 2; }
+
+// The origin is always the original image; tiling adds copies around it.
 void shownArea(float& x0, float& y0, float& x1, float& y1) {
     float w, h;
     imageSizeOnScreen(w, h);
-    const int around = app.tiling != Tiling::Off ? 1 : 0;
-    x0 = app.originX - around * w * app.zoom;
-    y0 = app.originY - around * h * app.zoom;
-    x1 = app.originX + (1 + around) * w * app.zoom;
-    y1 = app.originY + (1 + around) * h * app.zoom;
+    x0 = app.originX - tilesBefore(0) * w * app.zoom;
+    y0 = app.originY - tilesBefore(1) * h * app.zoom;
+    x1 = x0 + tileCount(0) * w * app.zoom;
+    y1 = y0 + tileCount(1) * h * app.zoom;
 }
 
 void fitToWindow() {
@@ -151,9 +161,8 @@ void layerPlacement(int i, float& zoom, float& x0, float& y0) {
     imageSizeOnScreen(aw, ah);
     zoom = app.zoom;
     if (i != 0 && app.compareSameSize && w > 0) zoom = app.zoom * aw / w;
-    const float around = app.tiling != Tiling::Off ? 1.0f : 0.0f;
-    x0 = app.originX - around * w * zoom;
-    y0 = app.originY - around * h * zoom;
+    x0 = app.originX - float(tilesBefore(0)) * w * zoom;
+    y0 = app.originY - float(tilesBefore(1)) * h * zoom;
 }
 
 bool windowToLayerPixel(int i, float wx, float wy, int& x, int& y) {
@@ -164,10 +173,10 @@ bool windowToLayerPixel(int i, float wx, float wy, int& x, int& y) {
     layerPlacement(i, zoom, x0, y0);
     const int sw = int(app.rotation & 1 ? img.height : img.width);
     const int sh = int(app.rotation & 1 ? img.width : img.height);
-    const int copies = app.tiling != Tiling::Off ? 3 : 1;
-    if (wx < x0 || wy < y0 || wx >= x0 + float(copies * sw) * zoom || wy >= y0 + float(copies * sh) * zoom) return false;
+    const int cx = tileCount(0), cy = tileCount(1);
+    if (wx < x0 || wy < y0 || wx >= x0 + float(cx * sw) * zoom || wy >= y0 + float(cy * sh) * zoom) return false;
     const int u = int(std::floor((wx - x0) / zoom)), v = int(std::floor((wy - y0) / zoom));
-    int du = std::min(u, copies * sw - 1) % sw, dv = std::min(v, copies * sh - 1) % sh;
+    int du = std::min(u, cx * sw - 1) % sw, dv = std::min(v, cy * sh - 1) % sh;
     if (app.flipH) du = sw - 1 - du;
     if (app.flipV) dv = sh - 1 - dv;
     switch (app.rotation) {
@@ -187,8 +196,9 @@ void layerTileAt(int i, float wx, float wy, int& tx, int& ty) {
     layerPlacement(i, zoom, x0, y0);
     const float w = std::max(float(app.rotation & 1 ? img.height : img.width) * zoom, 1e-6f);
     const float h = std::max(float(app.rotation & 1 ? img.width : img.height) * zoom, 1e-6f);
-    tx = std::clamp(int(std::floor((wx - app.originX) / w)), -1, 1);
-    ty = std::clamp(int(std::floor((wy - app.originY) / h)), -1, 1);
+    const int bx = tilesBefore(0), by = tilesBefore(1);
+    tx = std::clamp(int(std::floor((wx - app.originX) / w)), -bx, tileCount(0) - 1 - bx);
+    ty = std::clamp(int(std::floor((wy - app.originY) / h)), -by, tileCount(1) - 1 - by);
 }
 
 int compareLayerAt(float wx) {
@@ -316,8 +326,8 @@ void layerRectToWindow(int i, float x0, float y0, float x1, float y1, float& wx0
     float zoom, ox, oy;
     layerPlacement(i, zoom, ox, oy);
     if (app.tiling != Tiling::Off) {  // the original copy
-        ox += sw * zoom;
-        oy += sh * zoom;
+        ox += float(tilesBefore(0)) * sw * zoom;
+        oy += float(tilesBefore(1)) * sh * zoom;
     }
     float u0, v0, u1, v1;
     toShown(x0, y0, u0, v0);
@@ -586,6 +596,9 @@ void applySetting(const std::string& key, const std::string& value) {
                flag("auto_reload", app.autoReload) || flag("single_instance", app.singleInstance)) {
     } else if (key == "sort") {
         app.folderSort = std::clamp(std::atoi(value.c_str()), 0, 4);
+    } else if (key == "tile_x" || key == "tile_y") {
+        app.customTiles[key == "tile_y"] = std::clamp(std::atoi(value.c_str()), 1, kMaxTileRepeats);
+    } else if (flag("tile_linked", app.customTilesLinked) || flag("tile_borders", app.tileBorders)) {
     } else if (key == "ruler_unit") {
         app.rulerUnit = std::clamp(std::atoi(value.c_str()), 0, 2);
     } else if (key == "ruler_dpi") {
@@ -625,6 +638,8 @@ std::string settingsText() {
         app.keepView, app.keepExposure, app.autoReload, app.folderSort, app.singleInstance);
     add("cache_mb=%d\nprefetch=%d\n", app.cacheMB, app.prefetch);
     add("ruler_unit=%d\nruler_dpi=%g\n", app.rulerUnit, double(app.rulerDpi));
+    add("tile_x=%d\ntile_y=%d\ntile_linked=%d\ntile_borders=%d\n", app.customTiles[0], app.customTiles[1],
+        app.customTilesLinked, app.tileBorders);
     out += htv::bindingsToSettings();
     for (const RecentFile& r : app.recent)
         out += "recent=" + std::to_string(r.openedAt) + "\t" + narrow(r.path.wstring()) + "\n";
