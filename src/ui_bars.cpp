@@ -18,6 +18,7 @@ namespace {
 struct Readout {
     bool valid = false;       // a pixel is under the cursor (or locked)
     bool readable = false;    // its values could be read
+    int layer = 0;            // whose pixel: A (0), or Compare's B (1) or C (2)
     int x = 0, y = 0;
     bool inTile = false;
     int tileX = 0, tileY = 0;  // copy of the 3x3 preview relative to the original: -1, 0 or 1
@@ -26,6 +27,12 @@ struct Readout {
     float avgRaw[4] = {0, 0, 0, 1};   // averaged over the Avg area
     float avgDisplay[4] = {0, 0, 0, 1};
     bool outOfRange = false;  // values outside 0..1
+    // Blend and Difference: the pair's other image at the same place.
+    int otherLayer = -1;
+    bool otherValid = false, otherReadable = false;
+    int otherX = 0, otherY = 0;
+    float otherRaw[4] = {0, 0, 0, 1};
+    float otherDisplay[4] = {0, 0, 0, 1};
 };
 
 }  // namespace
@@ -37,57 +44,98 @@ float srgbEncode(float v) {
 
 namespace {
 
-// n x n stored values around (x, y), edge pixels repeated. Block-compressed formats go through the GPU.
-bool readBlock(int x, int y, int n, float* out) {
-    const htv::FormatInfo& info = htv::formatInfo(app.image.format);
+const htv::Image& layerImage(int layer) { return layer == 0 ? app.image : app.compareSlots[layer - 1].image; }
+
+// n x n stored values around (x, y) of A (0), B (1) or C (2), edge pixels repeated. Compare's B and C keep
+// their pixels on the GPU only, as do block-compressed formats.
+bool readBlock(int layer, int x, int y, int n, float* out) {
+    const htv::Image& img = layerImage(layer);
+    const htv::FormatInfo& info = htv::formatInfo(img.format);
     const int half = n / 2;
-    if (!info.compressed) {
+    if (layer == 0 && !info.compressed) {
         for (int dy = -half; dy <= half; ++dy)
             for (int dx = -half; dx <= half; ++dx) {
-                const int px = std::clamp(x + dx, 0, int(app.image.width) - 1);
-                const int py = std::clamp(y + dy, 0, int(app.image.height) - 1);
-                if (!htv::readPixel(app.image, uint32_t(px), uint32_t(py), out + ((dy + half) * n + dx + half) * 4))
+                const int px = std::clamp(x + dx, 0, int(img.width) - 1);
+                const int py = std::clamp(y + dy, 0, int(img.height) - 1);
+                if (!htv::readPixel(img, uint32_t(px), uint32_t(py), out + ((dy + half) * n + dx + half) * 4))
                     return false;
             }
         return true;
     }
-    if (!readPixelsGpu(x, y, n, out)) return false;
+    if (!readPixelsGpu(x, y, n, out, layer)) return false;
     for (int i = 0; i < n * n; ++i) {
         float* p = out + i * 4;
         if (info.channels == 1) p[1] = p[2] = p[0];
         if (info.channels < 4) p[3] = 1.0f;
         if (info.channels == 2) p[2] = 0.0f;
-        if (isSrgbFormat(app.image.format))  // the GPU decoded them; the readout shows stored values
+        if (isSrgbFormat(img.format))  // the GPU decoded them; the readout shows stored values
             for (int c = 0; c < 3; ++c) p[c] = srgbEncode(p[c]);
     }
     return true;
 }
 
+// Float images are shown as linear data unless A was switched to sRGB; B and C, which have no switch of their
+// own, follow A when they are float too.
+bool encodesLinear(int layer) { return isFloatFormat(htv::formatInfo(layerImage(layer).format)) && app.dataIsLinear; }
+
+bool layerReady(int layer) { return layer == 0 ? app.hasImage : bool(app.compareSlots[layer - 1].srv); }
+
 Readout readPixelUnderCursor() {
     Readout r;
     if (!app.hasImage) return r;
+    // A lock on B or C ends when that image leaves the view.
+    if (app.pixelLocked && app.lockedImage != 0 && (!app.compare || !layerReady(app.lockedImage))) app.pixelLocked = false;
     if (app.pixelLocked) {
-        r.x = app.lockedX;
-        r.y = app.lockedY;
+        const htv::Image& img = layerImage(app.lockedImage);
+        r.layer = app.lockedImage;
+        r.x = std::clamp(app.lockedX, 0, std::max(int(img.width), 1) - 1);
+        r.y = std::clamp(app.lockedY, 0, std::max(int(img.height), 1) - 1);
         r.valid = true;
     } else if (app.mouseX >= app.vpX && app.mouseY >= app.vpY && app.mouseX < app.vpX + app.vpW &&
                app.mouseY < app.vpY + app.vpH && !ImGui::GetIO().WantCaptureMouse) {
-        r.valid = windowToPixel(float(app.mouseX), float(app.mouseY), r.x, r.y);
+        r.layer = compareLayerAt(float(app.mouseX));
+        r.valid = windowToLayerPixel(r.layer, float(app.mouseX), float(app.mouseY), r.x, r.y);
         if (r.valid && app.tiling != Tiling::Off) {
-            const float w = float(app.rotation & 1 ? app.image.height : app.image.width) * app.zoom;
-            const float h = float(app.rotation & 1 ? app.image.width : app.image.height) * app.zoom;
             r.inTile = true;
-            const int bx = tilesBefore(0), by = tilesBefore(1);
-            r.tileX = std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -bx, tileCount(0) - 1 - bx);
-            r.tileY = std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -by, tileCount(1) - 1 - by);
+            layerTileAt(r.layer, float(app.mouseX), float(app.mouseY), r.tileX, r.tileY);
         }
     }
     if (!r.valid) return r;
+
+    // Blend and Difference show two images in one place: the other one is read where this one is.
+    const int second = compareSecondLayer();
+    if (second >= 0) {
+        const int first = compareLayerAt(0.0f);
+        r.otherLayer = r.layer == first ? second : r.layer == second ? first : -1;
+    }
+    if (r.otherLayer >= 0) {
+        float wx, wy;
+        if (app.pixelLocked) {  // the middle of the locked pixel on the original copy
+            float x0, y0, x1, y1;
+            layerRectToWindow(r.layer, float(r.x), float(r.y), float(r.x + 1), float(r.y + 1), x0, y0, x1, y1);
+            wx = (x0 + x1) * 0.5f;
+            wy = (y0 + y1) * 0.5f;
+        } else {
+            wx = float(app.mouseX);
+            wy = float(app.mouseY);
+        }
+        r.otherValid = windowToLayerPixel(r.otherLayer, wx, wy, r.otherX, r.otherY);
+        float one[4];
+        if (r.otherValid && readBlock(r.otherLayer, r.otherX, r.otherY, 1, one)) {
+            r.otherReadable = true;
+            const bool encode = encodesLinear(r.otherLayer);
+            for (int c = 0; c < 4; ++c) {
+                r.otherRaw[c] = one[c];
+                r.otherDisplay[c] = (c < 3 && encode) ? srgbEncode(one[c]) : std::clamp(one[c], 0.0f, 1.0f);
+            }
+        }
+    }
+
     const int n = app.averageSize;
     float block[25 * 4];
-    if (!readBlock(r.x, r.y, n, block)) return r;
+    if (!readBlock(r.layer, r.x, r.y, n, block)) return r;
     r.readable = true;
-    const bool encode = isFloatFormat(htv::formatInfo(app.image.format)) && app.dataIsLinear;
+    const bool encode = encodesLinear(r.layer);
     const float* center = block + (n * n / 2) * 4;
     for (int c = 0; c < 4; ++c) {
         float sum = 0;
@@ -166,6 +214,7 @@ void toggleLock(const Readout& r) {
     if (app.pixelLocked) app.pixelLocked = false;
     else if (r.valid) {
         app.pixelLocked = true;
+        app.lockedImage = r.layer;
         app.lockedX = r.x;
         app.lockedY = r.y;
     }
@@ -173,7 +222,7 @@ void toggleLock(const Readout& r) {
 
 // Formats that round or clip the value get a warning next to it.
 bool valueIsApproximate(const Readout& px) {
-    return px.readable && app.colorFormat != ColorFormat::RgbFloat && (isHighPrecision(app.image) || px.outOfRange);
+    return px.readable && app.colorFormat != ColorFormat::RgbFloat && (isHighPrecision(layerImage(px.layer)) || px.outOfRange);
 }
 
 ImU32 swatchColor(const float display[4]) {
@@ -1297,8 +1346,24 @@ void statusRow(ImDrawList* dl, float y0, float W) {
     lastReadout = px;
     const bool hdr = isHighPrecision(app.image);
 
+    // Compare: which image the readout reads, A, B or C. Split reads the part under the cursor; Blend and
+    // Difference read the pair's first image here and its second one after the value.
+    static const char* kLetters[3] = {"A", "B", "C"};
+    int compareIds[3];
+    const bool comparing = app.compare && compareLayers(compareIds) > 1;
+    const int secondLayer = comparing ? compareSecondLayer() : -1;
+    if (comparing)
+        r.field("readout image", px.valid ? kLetters[px.layer] : "-", fontMono, 12, t.tx2,
+                app.compareMode == CompareMode::Split ? "Image under the cursor: its own coordinates and color"
+                                                      : "First image of the pair: its own coordinates and color",
+                "A");
+
     // Coordinates, padded to the image's digit count so the rest of the row stays put.
-    const int digits = int(std::to_string(std::max(app.image.width, app.image.height)).size());
+    uint32_t largest = std::max(app.image.width, app.image.height);
+    if (comparing)
+        for (const CompareSlot& slot : app.compareSlots)
+            if (slot.srv) largest = std::max({largest, slot.image.width, slot.image.height});
+    const int digits = int(std::to_string(largest).size());
     char buf[96];
     const float xyStart = r.x;
     r.text("X", fontMono, 12, t.tx3);
@@ -1362,6 +1427,24 @@ void statusRow(ImDrawList* dl, float y0, float W) {
             tipArea("warn", ImRect(wa, ImVec2(wa.x + S(14), wa.y + S(14))), buf);
         }
         r.advance(S(14));
+    }
+
+    // Blend and Difference: the pair's second image at the same place, in the same format.
+    if (secondLayer >= 0) {
+        const int other = px.otherLayer >= 0 ? px.otherLayer : secondLayer;
+        r.separator(14, 6);
+        r.field("other image", kLetters[other], fontMono, 12, t.tx2, "Second image of the pair, at the same place", "A");
+        if (px.otherValid) {
+            std::snprintf(buf, sizeof buf, "%d,%d", px.otherX, px.otherY);
+        } else {
+            std::snprintf(buf, sizeof buf, "-");
+        }
+        std::string widestXY = std::string(size_t(digits), '0') + "," + std::string(size_t(digits), '0');
+        r.field("other xy", buf, fontMono, 12, t.tx3, "Its pixel, in its own coordinates", widestXY.c_str());
+        swatch("other swatch", px.otherDisplay, px.otherReadable, "Its color as displayed");
+        const std::string value = px.otherReadable ? formatColor(px.otherDisplay, px.otherRaw, app.colorFormat) : std::string("-");
+        r.field("other value", value.c_str(), fontMono, 12, px.otherReadable ? t.tx : t.tx3,
+                kColorFormatTips[int(app.colorFormat)], kColorFormatWidest[int(app.colorFormat)]);
     }
 
     ImRect fr;

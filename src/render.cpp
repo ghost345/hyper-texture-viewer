@@ -1117,30 +1117,38 @@ ID3D11ShaderResourceView* layerThumbnail(int index) {
     return thumbs[size_t(index)].get();
 }
 
-bool readPixelsGpu(int x, int y, int n, float* rgba) {
+bool readPixelsGpu(int x, int y, int n, float* rgba, int layer) {
     static Readback rb;
-    if (!app.hasImage || !app.srv || !app.psRead || !rb.create(5, DXGI_FORMAT_R32G32B32A32_FLOAT)) return false;
+    const htv::Image& img = layer == 0 ? app.image : app.compareSlots[layer - 1].image;
+    const GpuImage& srv = layer == 0 ? app.srv : app.compareSlots[layer - 1].srv;
+    const int generation = layer == 0 ? app.imageGeneration : app.compareSlots[layer - 1].generation;
+    if (!app.hasImage || !srv || !app.psRead || !rb.create(5, DXGI_FORMAT_R32G32B32A32_FLOAT)) return false;
     // The same block is asked for every frame while the mouse rests; read it from the GPU only once.
-    static int cachedX = -1, cachedY = -1, cachedN = 0, cachedGeneration = -1;
-    static float cached[25 * 4];
-    if (x != cachedX || y != cachedY || n != cachedN || app.imageGeneration != cachedGeneration) {
+    // One cache per image: Blend and Difference read two every frame.
+    struct Cache {
+        int x = -1, y = -1, n = 0, generation = -1;
+        float values[25 * 4];
+    };
+    static Cache caches[3];
+    Cache& k = caches[std::clamp(layer, 0, 2)];
+    if (x != k.x || y != k.y || n != k.n || generation != k.generation) {
         ViewConstants c{};
-        c.imageSize[0] = float(app.image.width);
-        c.imageSize[1] = float(app.image.height);
+        c.imageSize[0] = float(img.width);
+        c.imageSize[1] = float(img.height);
         c.imageOrigin[0] = float(x - n / 2);
         c.imageOrigin[1] = float(y - n / 2);
         D3D11_VIEWPORT vp{0, 0, float(n), float(n), 0, 1};
-        drawImage(rb.rtv.get(), vp, c, app.psRead.get());
+        drawImage(rb.rtv.get(), vp, c, app.psRead.get(), nullptr, &srv);
         if (!rb.read([&](int row, const uint8_t* p) {
-                if (row < n) std::memcpy(cached + row * n * 4, p, size_t(n) * 16);
+                if (row < n) std::memcpy(k.values + row * n * 4, p, size_t(n) * 16);
             }))
             return false;
-        cachedX = x;
-        cachedY = y;
-        cachedN = n;
-        cachedGeneration = app.imageGeneration;
+        k.x = x;
+        k.y = y;
+        k.n = n;
+        k.generation = generation;
     }
-    std::memcpy(rgba, cached, size_t(n) * n * 16);
+    std::memcpy(rgba, k.values, size_t(n) * n * 16);
     return true;
 }
 

@@ -230,6 +230,7 @@ struct App {
     int mouseX = -1, mouseY = -1;
     bool pixelLocked = false;
     int lockedX = 0, lockedY = 0;
+    int lockedImage = 0;  // whose pixel is locked: A (0), or Compare's B (1) or C (2)
     ColorFormat colorFormat = ColorFormat::Html;
     int averageSize = 1;  // 1, 3 or 5
     int averageBeforeMatch = 0;  // Avg chosen before Color match forced 1x1; 0 when not forced
@@ -359,6 +360,14 @@ int tilesBefore(int axis);
 void shownArea(float& x0, float& y0, float& x1, float& y1);
 // Image pixel under a window position, honouring rotation, flips and tiling. False outside the image.
 bool windowToPixel(float wx, float wy, int& x, int& y);
+// The same for Compare's images: A (0), B (1) or C (2), placed as the view draws them.
+bool windowToLayerPixel(int layer, float wx, float wy, int& x, int& y);
+void layerPlacement(int layer, float& zoom, float& x0, float& y0);  // zoom and top-left of its shown area
+// The image whose pixels are under window column wx: Split's part there, Blend and Difference's first image of
+// the pair, or A outside Compare.
+int compareLayerAt(float wx);
+int compareSecondLayer();
+void layerTileAt(int layer, float wx, float wy, int& tx, int& ty);  // tiling: the copy there, -1..1 around 0  // Blend and Difference: the pair's second image, or -1
 // Mouse on the image. A left press that ends without panning is a click: with Color match on it picks the
 // target, otherwise it locks the readout to that pixel. Double-click unlocks, or fits the image to the window.
 void startPan(float wx, float wy, bool left);
@@ -367,13 +376,14 @@ void endPan();
 void imageDoubleClicked();
 // The window rectangle an image rectangle (in image pixels, x1 and y1 exclusive) covers on the original copy.
 void imageRectToWindow(float x0, float y0, float x1, float y1, float& wx0, float& wy0, float& wx1, float& wy1);
+void layerRectToWindow(int layer, float x0, float y0, float x1, float y1, float& wx0, float& wy0, float& wx1, float& wy1);
 
 bool isFloatFormat(const htv::FormatInfo& info);  // linear-light values (half/float, BC6H, sRGB-decoded excluded)
 bool isSrgbFormat(htv::GpuFormat format);         // the GPU decodes sRGB when sampling
 bool isHighPrecision(const htv::Image& image);     // float or 16-bit: shows the HDR slider row
 // Reads an n x n block of mip 0 around (x, y) through the GPU, for formats the CPU cannot decode.
 // Values are as the shader samples them (sRGB formats decoded to linear). False when unavailable.
-bool readPixelsGpu(int x, int y, int n, float* rgba);
+bool readPixelsGpu(int x, int y, int n, float* rgba, int layer = 0);  // layer: A (0), B (1) or C (2)
 // Color match: the target becomes the pixel at (x, y); the mask and its regions follow on the next frame.
 bool setMatchTarget(int x, int y);
 // Avg is 1x1 while Color match is on, and goes back to the chosen size when it is off. Once a frame.

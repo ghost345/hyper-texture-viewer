@@ -551,35 +551,56 @@ void viewportOverlays() {
         }
         // Outline around the pixels the readout reads: the one under the cursor or the locked one, with its
         // neighbours when Avg is 3x3 or 5x5.
-        int px = 0, py = 0;
+        // In Compare it frames the pixel of the image the readout reads, and in Blend and Difference the other
+        // image's pixel at the same place too.
+        int px = 0, py = 0, layer = 0;
         bool show = app.pixelLocked;
         float shiftX = 0, shiftY = 0;  // the copy under the cursor when tiled
         if (app.pixelLocked) {
+            layer = app.lockedImage;
             px = app.lockedX;
             py = app.lockedY;
         } else if (!ImGui::GetIO().WantCaptureMouse && app.mouseX >= app.vpX && app.mouseY >= app.vpY &&
-                   app.mouseX < app.vpX + app.vpW && app.mouseY < app.vpY + app.vpH &&
-                   windowToPixel(float(app.mouseX), float(app.mouseY), px, py)) {
-            show = true;
-            if (app.tiling != Tiling::Off) {
-                const float w = float(app.rotation & 1 ? app.image.height : app.image.width) * app.zoom;
-                const float h = float(app.rotation & 1 ? app.image.width : app.image.height) * app.zoom;
-                const int bx = tilesBefore(0), by = tilesBefore(1);
-                shiftX = float(std::clamp(int(std::floor((app.mouseX - app.originX) / w)), -bx, tileCount(0) - 1 - bx)) * w;
-                shiftY = float(std::clamp(int(std::floor((app.mouseY - app.originY) / h)), -by, tileCount(1) - 1 - by)) * h;
-            }
+                   app.mouseX < app.vpX + app.vpW && app.mouseY < app.vpY + app.vpH) {
+            layer = compareLayerAt(float(app.mouseX));
+            show = windowToLayerPixel(layer, float(app.mouseX), float(app.mouseY), px, py);
         }
-        if (show) {
-            const int half = app.averageSize / 2;
-            const int bx0 = std::max(0, px - half), by0 = std::max(0, py - half);
-            const int bx1 = std::min(int(app.image.width), px + half + 1), by1 = std::min(int(app.image.height), py + half + 1);
+        auto outline = [&](int id, int x, int y, int half) {
+            const htv::Image& img = id == 0 ? app.image : app.compareSlots[id - 1].image;
+            if (app.tiling != Tiling::Off && !app.pixelLocked) {
+                float zoom, ox, oy;
+                layerPlacement(id, zoom, ox, oy);
+                int tx, ty;
+                layerTileAt(id, float(app.mouseX), float(app.mouseY), tx, ty);
+                shiftX = float(tx) * float(app.rotation & 1 ? img.height : img.width) * zoom;
+                shiftY = float(ty) * float(app.rotation & 1 ? img.width : img.height) * zoom;
+            }
+            const int bx0 = std::max(0, x - half), by0 = std::max(0, y - half);
+            const int bx1 = std::min(int(img.width), x + half + 1), by1 = std::min(int(img.height), y + half + 1);
             float wx0, wy0, wx1, wy1;
-            imageRectToWindow(float(bx0), float(by0), float(bx1), float(by1), wx0, wy0, wx1, wy1);
+            layerRectToWindow(id, float(bx0), float(by0), float(bx1), float(by1), wx0, wy0, wx1, wy1);
             wx0 = std::round(wx0 + shiftX);
             wy0 = std::round(wy0 + shiftY);
             wx1 = std::max(std::round(wx1 + shiftX), wx0 + 1);
             wy1 = std::max(std::round(wy1 + shiftY), wy0 + 1);
             dashedRect(dl, ImVec2(wx0 - line(), wy0 - line()), ImVec2(wx1 + line(), wy1 + line()));
+            return ImVec4(wx0, wy0, wx1, wy1);
+        };
+        if (show && (layer == 0 || (app.compare && app.compareSlots[layer - 1].srv))) {
+            const ImVec4 a = outline(layer, px, py, app.averageSize / 2);
+            const int second = compareSecondLayer();
+            const int first = second >= 0 ? compareLayerAt(0.0f) : -1;
+            const int other = second < 0 ? -1 : layer == first ? second : layer == second ? first : -1;
+            int ox, oy;
+            // The other image's pixel under the middle of this one, framed unless it is the same square.
+            const float cx = (a.x + a.z) * 0.5f - shiftX, cy = (a.y + a.w) * 0.5f - shiftY;
+            const float wx = app.pixelLocked ? cx : float(app.mouseX), wy = app.pixelLocked ? cy : float(app.mouseY);
+            if (other >= 0 && windowToLayerPixel(other, wx, wy, ox, oy)) {
+                float z0, ox0, oy0, z1, ox1, oy1;
+                layerPlacement(layer, z0, ox0, oy0);
+                layerPlacement(other, z1, ox1, oy1);
+                if (z0 != z1 || ox != px || oy != py) outline(other, ox, oy, 0);
+            }
         }
     }
     dl->PopClipRect();
