@@ -107,6 +107,9 @@ void menuHeading(const char* label);
 void menuNote(const char* text, const char* key = nullptr, const char* after = nullptr);
 void menuSeparator();
 
+// What tells a layer apart besides its name, as the Layers panel shows it.
+std::string layerDetail(const htv::Layer& l, bool psd);
+
 // ---- controls ----
 
 enum ButtonFlags { kOn = 1, kDisabled = 2, kChevron = 4, kMonoLabel = 8, kBordered = 16, kOpen = 32 };
